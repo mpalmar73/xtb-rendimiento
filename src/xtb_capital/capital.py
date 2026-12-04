@@ -46,6 +46,7 @@ class PositionSnapshot:
     currency: str
     value: float  # en moneda de cuenta
     price_missing: bool = False
+    account: str | None = None
 
 
 @dataclass

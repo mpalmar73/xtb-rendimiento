@@ -168,11 +168,11 @@
         <p class="muted">Sin posiciones abiertas.</p>
       } @else {
         <table>
-          <thead><tr><th>Ticker</th><th>Símbolo</th><th class="num">Cantidad</th><th class="num">Precio cierre</th><th class="num">Valor</th></tr></thead>
+          <thead><tr><th>Cuenta</th><th>Ticker</th><th>Símbolo</th><th class="num">Cantidad</th><th class="num">Precio cierre</th><th class="num">Valor</th></tr></thead>
           <tbody>
-            @for (p of openPositions(); track p.ticker) {
+            @for (p of openPositions(); track p.ticker + ':' + (p.account ?? '')) {
               <tr>
-                <td>{{ p.ticker }}</td><td>{{ p.symbol_used }}</td>
+                <td>{{ p.account || '—' }}</td><td>{{ p.ticker }}</td><td>{{ p.symbol_used }}</td>
                 <td class="num">{{ fmtNum(p.quantity, 4) }}</td>
                 <td class="num">{{ fmtMoney(p.price) }}</td>
                 <td class="num strong">{{ fmtMoney(p.value) }}</td>
@@ -194,6 +194,7 @@
           </tr></thead>
           <tbody>
             @for (day of filteredDaysDesc(); track day.date) {
+              @let variation = dailyVariations().get(day.date);
               <tr [attr.data-date]="day.date">
                 <td class="expand-cell">
                   <button type="button" class="expand-toggle"
@@ -207,10 +208,57 @@
                 <td class="num">{{ fmtMoney(day.cash) }}</td>
                 <td class="num">{{ fmtMoney(day.holdings_value) }}</td>
                 <td class="num strong">{{ fmtMoney(day.total) }}</td>
-                <td class="num" [class.pos]="day.day_change >= 0" [class.neg]="day.day_change < 0">{{ fmtMoney(day.day_change) }}</td>
-                <td class="num" [class.pos]="(day.day_change_pct ?? 0) >= 0" [class.neg]="(day.day_change_pct ?? 0) < 0">{{ fmtPct(day.day_change_pct) }}</td>
+                <td class="num variation-cell">
+                  <button type="button" class="expand-toggle variation-toggle"
+                          [attr.aria-expanded]="expandedVariationDay() === day.date"
+                          [attr.aria-label]="(expandedVariationDay() === day.date ? 'Ocultar' : 'Mostrar') + ' variación del ' + fmtDate(day.date)"
+                          (click)="toggleVariation(day.date)">
+                    {{ expandedVariationDay() === day.date ? '−' : '+' }}
+                  </button>
+                  <span [class.pos]="variation?.difference !== null && variation?.difference !== undefined && variation.difference >= 0"
+                        [class.neg]="variation?.difference !== null && variation?.difference !== undefined && variation.difference < 0">
+                    {{ fmtMoney(variation?.difference) }}
+                  </span>
+                </td>
+                <td class="num"
+                    [class.pos]="variation?.percentage !== null && variation?.percentage !== undefined && variation.percentage >= 0"
+                    [class.neg]="variation?.percentage !== null && variation?.percentage !== undefined && variation.percentage < 0">
+                  {{ fmtPct(variation?.percentage) }}
+                </td>
                 <td class="num muted">{{ fmtMoney(day.net_inflow) }}</td>
               </tr>
+              @if (expandedVariationDay() === day.date) {
+                @let tickerChanges = tickerVariations().get(day.date) ?? [];
+                <tr class="variation-row">
+                  <td colspan="8">
+                    <strong>Variación por activo del {{ fmtDate(day.date) }}</strong>
+                    @if (tickerChanges.length) {
+                      <table class="movement-table">
+                        <thead><tr>
+                          <th>Ticker de mercado</th><th class="num">Total valor previo</th>
+                          <th class="num">Total valor al cierre</th><th class="num">Subida o caída del día (%)</th>
+                        </tr></thead>
+                        <tbody>
+                          @for (change of tickerChanges; track change.ticker) {
+                            <tr>
+                              <td>{{ change.ticker }}</td>
+                              <td class="num">{{ fmtMoney(change.previousValue) }}</td>
+                              <td class="num">{{ fmtMoney(change.closingValue) }}</td>
+                              <td class="num"
+                                  [class.pos]="change.percentage !== null && change.percentage >= 0"
+                                  [class.neg]="change.percentage !== null && change.percentage < 0">
+                                {{ fmtPct(change.percentage) }}
+                              </td>
+                            </tr>
+                          }
+                        </tbody>
+                      </table>
+                    } @else {
+                      <p class="muted">No hay activos en cartera para comparar en este día.</p>
+                    }
+                  </td>
+                </tr>
+              }
               @if (expandedMovementDay() === day.date) {
                 <tr class="movements-row">
                   <td colspan="8">

@@ -6,6 +6,7 @@ export interface PositionSnapshot {
   currency: string;
   value: number;
   price_missing: boolean;
+  account?: string | null;
 }
 
 export interface DayMovement {

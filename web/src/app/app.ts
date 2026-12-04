@@ -3,9 +3,19 @@ import { CapitalChartComponent } from './capital-chart.component';
 import { CapitalService } from './capital.service';
 import { FileService, XtbFile } from './file.service';
 import { computeFilteredSummary } from './filtered-summary';
-import { CapitalData, FilteredSummary, Manifest } from './models';
+import { CapitalData, FilteredSummary, Manifest, PositionSnapshot } from './models';
 
 interface Choice { id: string; label: string; json: string; }
+interface DailyVariation {
+  difference: number | null;
+  percentage: number | null;
+}
+interface TickerVariation {
+  ticker: string;
+  previousValue: number;
+  closingValue: number;
+  percentage: number | null;
+}
 
 @Component({
   selector: 'app-root',
@@ -36,6 +46,7 @@ export class App {
   readonly fromDate = signal<string>('');
   readonly toDate = signal<string>('');
   readonly expandedMovementDay = signal<string | null>(null);
+  readonly expandedVariationDay = signal<string | null>(null);
 
   readonly choices = computed<Choice[]>(() => {
     const m = this.manifest();
@@ -63,6 +74,45 @@ export class App {
 
   /** Resumen recalculado para el rango filtrado (beneficios/pérdidas en ese tiempo). */
   readonly summary = computed<FilteredSummary>(() => computeFilteredSummary(this.filtered(), this.currency()));
+  readonly dailyVariations = computed(() => {
+    const days = this.data()?.days ?? [];
+    const variations = new Map<string, DailyVariation>();
+    days.forEach((day, index) => {
+      const previousTotal = index > 0 ? days[index - 1].total : null;
+      const difference = previousTotal === null ? null : day.total - previousTotal;
+      const percentage = previousTotal !== null && Math.abs(previousTotal) > 1e-9 && difference !== null
+        ? difference / previousTotal
+        : null;
+      variations.set(day.date, { difference, percentage });
+    });
+    return variations;
+  });
+  readonly tickerVariations = computed(() => {
+    const days = this.data()?.days ?? [];
+    const variationsByDate = new Map<string, TickerVariation[]>();
+    const valuesByTicker = (positions: PositionSnapshot[] = []) => {
+      const values = new Map<string, number>();
+      positions.forEach((position) => {
+        values.set(position.ticker, (values.get(position.ticker) ?? 0) + position.value);
+      });
+      return values;
+    };
+    days.forEach((day, index) => {
+      const previousValues = valuesByTicker(index > 0 ? days[index - 1].positions : []);
+      const closingValues = valuesByTicker(day.positions);
+      const tickers = [...new Set([...previousValues.keys(), ...closingValues.keys()])].sort();
+      const changes = tickers.map((ticker) => {
+        const previousValue = previousValues.get(ticker) ?? 0;
+        const closingValue = closingValues.get(ticker) ?? 0;
+        const percentage = Math.abs(previousValue) > 1e-9
+          ? (closingValue - previousValue) / Math.abs(previousValue)
+          : null;
+        return { ticker, previousValue, closingValue, percentage };
+      });
+      variationsByDate.set(day.date, changes);
+    });
+    return variationsByDate;
+  });
 
   /** Posiciones abiertas al último día del rango. */
   readonly openPositions = computed(() => {
@@ -93,6 +143,10 @@ export class App {
 
   toggleMovements(date: string): void {
     this.expandedMovementDay.update((expanded) => expanded === date ? null : date);
+  }
+
+  toggleVariation(date: string): void {
+    this.expandedVariationDay.update((expanded) => expanded === date ? null : date);
   }
 
   constructor() {
@@ -188,6 +242,8 @@ export class App {
   select(id: string, json: string): void {
     this.selectedId.set(id);
     this.selectedJson.set(json);
+    this.expandedMovementDay.set(null);
+    this.expandedVariationDay.set(null);
     this.loading.set(true);
     this.error.set(null);
     this.svc.loadData(json).subscribe({
