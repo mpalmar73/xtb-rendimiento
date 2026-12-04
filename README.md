@@ -252,6 +252,28 @@ GET    /<path...>               # Angular (fallback index.html)
 ```
 Config por entorno: `HOST`, `PORT`, `XTB_DIR`, `NO_REGEN_ON_CHANGE`.
 
+### Docker / Portainer
+
+El `Dockerfile` compila Angular y crea una imagen que ejecuta `server.py`.
+`compose.yaml` está preparado para desplegarse como Stack en Portainer y
+mantiene los Excel, los JSON generados y la caché en volúmenes persistentes.
+
+- En Portainer: **Stacks → Add stack → Repository**, selecciona este
+  repositorio y usa `compose.yaml` como archivo de Compose.
+- Despliega el Stack y abre `http://<IP-del-servidor>:5000`.
+- Sube los Excel desde **Mantenimiento de ficheros XTB** y regenera los datos.
+- Para cambiar el puerto publicado, configura la variable `HOST_PORT` del
+  Stack (el puerto interno del contenedor sigue siendo 5000).
+
+También se puede iniciar desde una máquina con Docker Compose:
+
+```sh
+docker compose up -d --build
+```
+
+La aplicación no incluye autenticación; mantenla en una red privada y no
+expongas directamente el puerto 5000 a Internet.
+
 ## Regenerar informes al actualizar los .xlsx
 
 Cuando vuelvas a exportar de XTB (o añadas/quites ficheros `.xlsx` en

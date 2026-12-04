@@ -1,0 +1,21 @@
+services:
+  xtb-rendimiento:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: xtb-rendimiento:local
+    restart: unless-stopped
+    ports:
+      - "${HOST_PORT:-5000}:5000"
+    environment:
+      HOST: 0.0.0.0
+      PORT: 5000
+    volumes:
+      - xtb-data:/app/xtb
+      - xtb-generated-data:/app/web/public/data
+      - xtb-prices-cache:/app/.prices-cache
+
+volumes:
+  xtb-data:
+  xtb-generated-data:
+  xtb-prices-cache:
