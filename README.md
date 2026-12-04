@@ -1,0 +1,208 @@
+# xtb-capital
+
+Genera un **informe HTML** con la **evolución día a día de tu capital** a
+partir de un **Excel exportado de XTB**.
+
+Para cada día calcula:
+
+```
+capital(d) = efectivo_al_cierre(d) + valor_de_posiciones_al_cierre(d)
+```
+
+- **Efectivo**: suma acumulada de todos tus movimientos (aportaciones,
+  retiradas, compras, ventas, comisiones, dividendos, intereses, impuestos…).
+- **Posiciones**: cantidad de cada activo reconstruida día a día y valorada a
+  **precio de cierre** del día. Si no hay cierre (fin de semana/festivo/sin
+  dato), se usa el último cierre conocido.
+- **Divisas**: si un activo cotiza en otra moneda que tu cuenta, se convierte
+  con el tipo de cambio de cierre del día.
+
+El informe sale en **HTML autocontenido** (sin internet para verlo): gráfico,
+resumen, movimientos, posiciones abiertas, tabla día a día, equivalencia de
+símbolos y avisos. Opcionalmente también JSON.
+
+---
+
+## Requisitos
+
+- Python 3.10+
+- Dependencias: `pandas`, `openpyxl`, `requests`
+- **Internet** para descargar precios de cierre (Yahoo Finance, sin clave),
+  salvo que uses el modo offline con CSV propios.
+
+## Instalación
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -e .          # instala deps + comando `xtb-capital`
+# o sin instalar el paquete:
+python -m pip install -r requirements.txt
+```
+
+> En Windows, si `python` no funciona prueba `py -3` o la ruta completa a
+> `python.exe`. El alias `python.exe` de la Microsoft Store no sirve.
+
+## Uso rápido
+
+1. **Exporta de XTB** a Excel:
+   En XTB (xStation web), *Cuenta → Histórico / Informes → Exportar a Excel*
+   (o *Export* en *Operaciones de efectivo / Posiciones*). Guarda el `.xlsx`.
+   Funciona en inglés y en español; no hace falta limpiar nada.
+2. **Déjalo en `data/`** (o en cualquier ruta). La carpeta `data/` está en
+   `.gitignore`, así tus datos no se suben a git.
+3. **Ejecuta**:
+
+   ```powershell
+   xtb-capital data\mi_exportacion_xtb.xlsx -o output\evolucion.html
+   # o, sin instalar el paquete:
+   python -m xtb_capital data\mi_exportacion_xtb.xlsx -o output\evolucion.html
+   ```
+
+4. **Abre** `output\evolucion.html` en el navegador.
+
+### Opciones
+
+```
+xtb-capital EXPORT.xlsx [-o salida.html]
+    --start AAAA-MM-DD          Fecha inicial (def.: primera operación)
+    --end   AAAA-MM-DD|today    Fecha final   (def.: última operación; 'today' = hoy)
+    --currency EUR              Moneda de tu cuenta XTB (def.: EUR)
+    --provider yahoo|stooq|csv  Fuente de precios (def.: yahoo)
+    --offline                   Modo offline: usa CSV locales, sin red
+    --prices-dir prices         Carpeta de CSV cuando --provider csv/--offline
+    --symbol-map symbol_map.csv Equivalencias ticker XTB -> símbolo proveedor
+    --cache-dir .prices-cache   Caché de precios descargados
+    --no-cache                  No usar ni escribir caché
+    --title "Mi capital"        Título del informe
+    --json                      Además del HTML, escribe un .json con los datos
+    -q, --quiet                 Silencioso
+```
+
+Ejemplo con posición abierta valorada hasta hoy:
+
+```powershell
+xtb-capital data\xtb.xlsx -o output\evolucion.html --end today
+```
+
+---
+
+## Formato de la exportación XTB
+
+El parser es **tolerante** (inglés/español, acentos, mayúsculas, varios
+nombres de hoja/columna). Estructura típica:
+
+- **Operaciones de efectivo / Cash Operations**
+  `Tipo/Type` · `Ticker` · `Fecha/Time` · `Importe/Amount` · `Comentario/Comment` · `ID`
+  Tipos reconocidos (EN/ES): Deposit/Depósito, Withdrawal/Retirada,
+  Stock purchase/Compra, Stock sell/Venta, Commission/Comisión, Dividend/Dividendo,
+  Interest/Interés, Fee/Tasa, Tax/Impuesto, Swap, Rollover…
+  **El efectivo se calcula sumando el `Importe` de TODAS las filas**; no es
+  necesario clasificar el tipo.
+- **Posiciones cerradas / Closed Positions**: `Símbolo`, `Tipo` (BUY/SELL…),
+  `Volumen`, `Hora apertura`, `Precio apertura`, `Hora cierre`, `Precio cierre`.
+- **Posiciones abiertas / Open Positions**: `Símbolo`, `Tipo`, `Volumen`,
+  `Hora apertura`, `Precio apertura`.
+
+La **reconstrucción de posiciones** usa *Posiciones cerradas + abiertas*.
+Si esas hojas no existen, se intenta deducir de las operaciones de
+compra/venta de efectivo (volumen explícito o deducido del comentario).
+
+Si solo exportas **una hoja**, el proveedor de precios sigue funcionando;
+lo único que se pierde es precisión en la valoración de posiciones.
+
+---
+
+## Precios de cierre
+
+Por defecto, **Yahoo Finance** (API pública, sin clave), con caché en disco
+(`.prices-cache/`, ignorado por git).
+
+### Resolución de símbolo
+
+XTB usa tickers propios; probamos el ticker tal cual y varios sufijos de
+bolsa (`.MC`, `.DE`, `.AS`, `.PA`, `.L`, `.MI`, `.SW`, `.ST`…). Si un activo
+no se encuentra, crea `symbol_map.csv`:
+
+```csv
+ticker,symbol,currency
+SAN,SAN.MC,EUR
+AAPL,AAPL,USD
+VOW3,VOW3.DE,EUR
+```
+
+### Divisas
+
+Si la moneda del activo difiere de la de tu cuenta, se convierte con el tipo
+de cambio diario (Yahoo `EURUSD=X`, etc.). Indica tu moneda con `--currency`.
+
+### Modo offline
+
+```powershell
+xtb-capital data\xtb.xlsx --offline --prices-dir prices
+```
+
+Con `--provider csv`, coloca un CSV por símbolo `SYMBOL.csv` (o un único
+`prices.csv` con columna `symbol`) en `prices/`, con columnas `date,close`
+(alias aceptados) y opcional `currency`. Para FX offline, añade
+`EURUSD=X.csv`, etc.
+
+---
+
+## Ejemplo sintético (sin datos reales)
+
+```powershell
+python examples/make_sample.py
+xtb-capital examples/xtb_sample.xlsx -o output/ejemplo.html `
+    --offline --prices-dir examples/prices
+```
+
+O con internet (descarga SAN.MC real de Yahoo; el `symbol_map.csv` evita
+confundir la acción española con la ADR estadounidense `SAN`):
+
+```powershell
+python examples/make_sample.py
+xtb-capital examples/xtb_sample.xlsx -o output/ejemplo.html `
+    --symbol-map examples/symbol_map.csv
+```
+
+---
+
+## Estructura del proyecto
+
+```
+src/xtb_capital/
+  xtb.py       # Lectura tolerante del Excel XTB + reconstrucción de posiciones
+  prices.py    # Proveedores de precios (Yahoo/Stooq/CSV), símbolos, FX, caché
+  capital.py   # Cálculo día a día del capital
+  report.py    # Informe HTML autocontenido
+  cli.py       # Interfaz de línea de comandos
+examples/      # Generador de ejemplo sintético + precios de muestra
+tests/         # Tests (pytest), con proveedor de precios falso, sin red
+```
+
+## Tests
+
+```powershell
+python -m pip install -r requirements-dev.txt
+python -m pytest
+```
+
+---
+
+## Notas y limitaciones
+
+- **Convención fin de día**: una operación del día *d* cuenta ya en *d*; la
+  posición se valora al cierre de *d*. Consistente entre efectivo y activos.
+- **Splits**: se usa precio `close` (no `adjclose`, que también ajusta
+  dividendos que ya contamos como efectivo). Los splits no se ajustan
+  automáticamente; si un activo tuvo splits, revisa esa serie.
+- Los valores pueden diferir ligeramente de XTB (divisas, redondeo, husos).
+- No es asesoramiento financiero.
+
+## Git
+
+El repo está preparado: `.gitignore` excluye entornos, cachés, **tus
+exportaciones `.xlsx`**, datos (`data/`, `output/`, `prices/`) y
+`.prices-cache/`. Solo se versionan código, docs y el ejemplo sintético.
+Tus datos reales no se suben. Licencia MIT.

@@ -1,0 +1,15 @@
+# Normalizar finales de línea
+* text=auto eol=lf
+
+# Binarios
+*.xlsx binary
+*.xls binary
+*.xlsm binary
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.pdf binary
+
+# CSV siempre LF
+*.csv text eol=lf

@@ -1,0 +1,428 @@
+"""Cálculo de la evolución diaria del capital.
+
+Modelo (consistente, fin de día):
+
+    capital(d) = efectivo_al_cierre(d) + valor_de_posiciones_al_cierre(d)
+
+  - **Efectivo**: suma acumulada de TODOS los movimientos de efectivo con
+    fecha <= d (aportaciones, retiradas, compras, ventas, comisiones,
+    dividendos, intereses, impuestos...). Los eventos se aplican por el día
+    natural en que ocurren; una operación del día d cuenta ya en d.
+  - **Posiciones**: cantidad de cada activo reconstruida día a día. Se valora
+    a **precio de cierre** de d (`close(d)`). Si no hay cierre ese día
+    (fin de semana/festivo/sin dato), se usa el último cierre conocido.
+  - **Divisas**: si el activo cotiza en otra moneda que la cuenta, se convierte
+    con el tipo de cambio de cierre del día a la moneda de la cuenta.
+
+Todos los días del rango [start, end] aparecen, incluidos fines de semana
+y festivos (capital constante salvo movimientos de efectivo).
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import date, timedelta
+from typing import Any
+
+from .prices import PriceService
+from .xtb import OperationKind, XTBExport, build_holding_events
+
+__all__ = [
+    "DayCapital",
+    "PositionSnapshot",
+    "CapitalSummary",
+    "CapitalResult",
+    "compute_capital",
+]
+
+
+@dataclass
+class PositionSnapshot:
+    ticker: str
+    symbol_used: str
+    quantity: float
+    price: float | None
+    currency: str
+    value: float  # en moneda de cuenta
+    price_missing: bool = False
+
+
+@dataclass
+class DayCapital:
+    day: date
+    cash: float
+    holdings_value: float
+    total: float
+    day_change: float = 0.0
+    day_change_pct: float | None = None
+    positions: list[PositionSnapshot] = field(default_factory=list)
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "date": self.day.isoformat(),
+            "cash": round(self.cash, 2),
+            "holdings_value": round(self.holdings_value, 2),
+            "total": round(self.total, 2),
+            "day_change": round(self.day_change, 2),
+            "day_change_pct": None if self.day_change_pct is None else round(self.day_change_pct, 4),
+        }
+
+
+@dataclass
+class CapitalSummary:
+    start_date: date
+    end_date: date
+    n_days: int
+    currency: str
+    capital_inicial: float
+    capital_final: float
+    cash_final: float
+    holdings_value_final: float
+    absolute_change: float
+    pct_change: float | None
+    max_capital: float
+    min_capital: float
+    max_drawdown_pct: float
+    total_deposits: float
+    total_withdrawals: float
+    net_inflows: float
+    total_commissions: float
+    total_fees: float
+    total_dividends: float
+    total_interest: float
+    pnl_excluding_inflows: float
+    open_positions: list[PositionSnapshot] = field(default_factory=list)
+
+    def as_dict(self) -> dict[str, Any]:
+        d = {k: v for k, v in self.__dict__.items() if k != "open_positions"}
+        d["start_date"] = self.start_date.isoformat()
+        d["end_date"] = self.end_date.isoformat()
+        d["open_positions"] = [p.__dict__ for p in self.open_positions]
+        return d
+
+
+@dataclass
+class CapitalResult:
+    days: list[DayCapital]
+    summary: CapitalSummary
+    warnings: list[str]
+    resolved_symbols: list[dict[str, Any]]
+    account_currency: str
+    provider: str
+    cash_operations_count: int
+    holdings_events_count: int
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "summary": self.summary.as_dict(),
+            "days": [d.as_dict() for d in self.days],
+            "warnings": self.warnings,
+            "resolved_symbols": self.resolved_symbols,
+            "account_currency": self.account_currency,
+            "provider": self.provider,
+        }
+
+
+# --------------------------------------------------------------------------- #
+# Cálculo principal
+# --------------------------------------------------------------------------- #
+
+
+def compute_capital(
+    export: XTBExport,
+    price_service: PriceService,
+    account_currency: str = "EUR",
+    start: date | None = None,
+    end: date | None = None,
+) -> CapitalResult:
+    account_currency = (account_currency or "EUR").upper()
+    warnings: list[str] = list(export.warnings)
+
+    # --- Eventos ------------------------------------------------------- #
+    cash_ops = sorted(export.cash_operations, key=lambda o: o.timestamp)
+    holding_events, holding_warnings = build_holding_events(export)
+    warnings.extend(holding_warnings)
+
+    event_dates = [o.date for o in cash_ops] + [e.date for e in holding_events]
+    today = date.today()
+
+    data_start = min(event_dates) if event_dates else today
+    data_end = max(event_dates) if event_dates else today
+
+    start = start or data_start
+    end = end or data_end
+    if end < start:
+        raise ValueError(f"La fecha final ({end}) es anterior a la inicial ({start}).")
+
+    days = _day_range(start, end)
+
+    # --- Activos ------------------------------------------------------- #
+    tickers = sorted({e.ticker for e in holding_events})
+    events_by_ticker: dict[str, list] = {t: [] for t in tickers}
+    for e in holding_events:
+        events_by_ticker[e.ticker].append(e)
+    for t in tickers:
+        events_by_ticker[t].sort(key=lambda e: e.timestamp)
+
+    # --- Precios ------------------------------------------------------- #
+    resolved_symbols: list[dict[str, Any]] = []
+    # ticker -> (serie diaria rellenada, moneda_instrumento, serie_fx_rellenada)
+    price_data: dict[str, dict[str, Any]] = {}
+
+    for ticker in tickers:
+        resolved = price_service.ticker_closes(ticker, start, end)
+        instrument_ccy = (resolved.instrument_currency or account_currency).upper()
+        raw_closes = resolved.closes
+
+        # Pistas de precio (apertura/cierre conocidos) para rellenar huecos
+        hints = sorted(
+            [(e.date, e.price_hint) for e in events_by_ticker[ticker] if e.price_hint],
+            key=lambda x: x[0],
+        )
+        hint_value = hints[0][1] if hints else None
+
+        price_series = _forward_fill(raw_closes, days, hint_value)
+
+        # FX por día
+        fx_series: dict[date, float] = {}
+        fx_warnings: list[str] = []
+        if instrument_ccy != account_currency:
+            fx_raw, fx_warnings = price_service.fx_rates(instrument_ccy, account_currency, start, end)
+            fx_series = _forward_fill(fx_raw, days, 1.0)
+            warnings.extend(fx_warnings)
+        else:
+            fx_series = {d: 1.0 for d in days}
+
+        warnings.extend(resolved.warnings)
+        price_data[ticker] = {
+            "prices": price_series,
+            "currency": instrument_ccy,
+            "fx": fx_series,
+            "symbol_used": resolved.symbol_used,
+        }
+        resolved_symbols.append({
+            "xtb_ticker": ticker,
+            "symbol_used": resolved.symbol_used,
+            "instrument_currency": instrument_ccy,
+            "n_prices": len(raw_closes),
+            "symbol_warnings": resolved.warnings,
+        })
+
+        # Avisos de precios faltantes en días con posición abierta
+        _check_missing_prices(ticker, price_series, events_by_ticker[ticker], days, warnings)
+
+    # --- Recorrido día a día ------------------------------------------- #
+    cash = 0.0
+    # Aplicar efectivo anterior a `start`
+    cash_ops_iter = list(cash_ops)
+    cash_idx = 0
+    n_cash = len(cash_ops_iter)
+    while cash_idx < n_cash and cash_ops_iter[cash_idx].date < start:
+        cash += cash_ops_iter[cash_idx].amount
+        cash_idx += 1
+
+    # Aplicar posiciones anteriores a `start`
+    holdings: dict[str, float] = {t: 0.0 for t in tickers}
+    holding_idx = {t: 0 for t in tickers}
+    for t in tickers:
+        evs = events_by_ticker[t]
+        i = 0
+        while i < len(evs) and evs[i].date < start:
+            holdings[t] += evs[i].delta
+            i += 1
+        holding_idx[t] = i
+
+    day_results: list[DayCapital] = []
+    prev_total: float | None = None
+
+    for d in days:
+        # efectivo
+        while cash_idx < n_cash and cash_ops_iter[cash_idx].date <= d:
+            cash += cash_ops_iter[cash_idx].amount
+            cash_idx += 1
+        # posiciones
+        for t in tickers:
+            evs = events_by_ticker[t]
+            i = holding_idx[t]
+            while i < len(evs) and evs[i].date <= d:
+                holdings[t] += evs[i].delta
+                i += 1
+            holding_idx[t] = i
+
+        # valoración
+        positions: list[PositionSnapshot] = []
+        holdings_value = 0.0
+        for t in tickers:
+            qty = holdings[t]
+            if abs(qty) < 1e-12:
+                continue
+            pdata = price_data[t]
+            price = pdata["prices"].get(d)
+            fx = pdata["fx"].get(d, 1.0) or 1.0
+            value = qty * (price or 0.0) * fx
+            holdings_value += value
+            positions.append(PositionSnapshot(
+                ticker=t,
+                symbol_used=pdata["symbol_used"],
+                quantity=round(qty, 8),
+                price=None if price is None else round(price, 6),
+                currency=pdata["currency"],
+                value=round(value, 2),
+                price_missing=price is None,
+            ))
+
+        total = cash + holdings_value
+        day_change = 0.0 if prev_total is None else total - prev_total
+        day_change_pct = None
+        if prev_total is not None and abs(prev_total) > 1e-9:
+            day_change_pct = (total - prev_total) / prev_total
+        day_results.append(DayCapital(
+            day=d, cash=cash, holdings_value=holdings_value, total=total,
+            day_change=day_change, day_change_pct=day_change_pct, positions=positions,
+        ))
+        prev_total = total
+
+    summary = _build_summary(day_results, cash_ops, account_currency)
+    warnings = _dedupe(warnings)
+
+    return CapitalResult(
+        days=day_results,
+        summary=summary,
+        warnings=warnings,
+        resolved_symbols=resolved_symbols,
+        account_currency=account_currency,
+        provider=price_service.provider.name,
+        cash_operations_count=n_cash,
+        holdings_events_count=len(holding_events),
+    )
+
+
+# --------------------------------------------------------------------------- #
+# Helpers
+# --------------------------------------------------------------------------- #
+
+
+def _day_range(start: date, end: date) -> list[date]:
+    days = []
+    d = start
+    while d <= end:
+        days.append(d)
+        d += timedelta(days=1)
+    return days
+
+
+def _forward_fill(raw: dict[date, float], days: list[date], hint_value: float | None) -> dict[date, float]:
+    """Rellena la serie diaria hacia delante sobre `days`.
+
+    Días sin cierre (fin de semana/festivo) usan el último valor conocido.
+    Días anteriores al primer dato usan `hint_value` o el primer dato.
+    """
+    result: dict[date, float] = {}
+    sorted_raw = sorted(raw.items())
+    n = len(sorted_raw)
+    i = 0
+    last: float | None = None
+    first_val = sorted_raw[0][1] if n else None
+    for d in days:
+        while i < n and sorted_raw[i][0] <= d:
+            last = sorted_raw[i][1]
+            i += 1
+        if last is not None:
+            result[d] = last
+        elif hint_value is not None:
+            result[d] = hint_value
+        elif first_val is not None:
+            result[d] = first_val
+        else:
+            result[d] = None  # type: ignore[assignment]
+    return result
+
+
+def _check_missing_prices(ticker, price_series, events, days, warnings) -> None:
+    """Avisa si un activo está en cartera en días sin precio conocido."""
+    # Reconstruimos si hay posición en cada día con datos de precio ausentes
+    qty = 0.0
+    evs = sorted(events, key=lambda e: e.timestamp)
+    i = 0
+    missing_days: list[date] = []
+    for d in days:
+        while i < len(evs) and evs[i].date <= d:
+            qty += evs[i].delta
+            i += 1
+        if abs(qty) > 1e-12 and price_series.get(d) is None:
+            missing_days.append(d)
+    if missing_days:
+        warnings.append(
+            f"'{ticker}': {len(missing_days)} día(s) con posición abierta sin precio "
+            f"conocido; se valoran a 0. Ej.: {missing_days[0]}."
+        )
+
+
+def _build_summary(days: list[DayCapital], cash_ops, currency: str) -> CapitalSummary:
+    totals = [d.total for d in days]
+    capital_inicial = totals[0] if totals else 0.0
+    capital_final = totals[-1] if totals else 0.0
+    last = days[-1] if days else None
+
+    # Máxima caída (drawdown) sobre el capital total
+    peak = -float("inf")
+    max_dd = 0.0
+    for t in totals:
+        peak = max(peak, t)
+        if peak > 0:
+            max_dd = max(max_dd, (peak - t) / peak)
+
+    def sum_kind(*kinds: str) -> float:
+        return sum(o.amount for o in cash_ops if o.kind in kinds)
+
+    total_deposits = sum_kind(OperationKind.DEPOSIT)
+    total_withdrawals_raw = sum_kind(OperationKind.WITHDRAWAL)
+    # XTB suele registrar retiradas con importe negativo; mostramos el módulo.
+    total_withdrawals = -total_withdrawals_raw
+    net_inflows = total_deposits + total_withdrawals_raw
+
+    total_commissions = sum_kind(OperationKind.COMMISSION)
+    total_fees = sum_kind(OperationKind.FEE)
+    total_dividends = sum_kind(OperationKind.DIVIDEND)
+    total_interest = sum_kind(OperationKind.INTEREST)
+
+    absolute_change = capital_final - capital_inicial
+    pct_change = (absolute_change / capital_inicial) if abs(capital_inicial) > 1e-9 else None
+    pnl_excluding_inflows = absolute_change - net_inflows
+
+    open_positions = list(last.positions) if last else []
+
+    return CapitalSummary(
+        start_date=days[0].day if days else date.today(),
+        end_date=days[-1].day if days else date.today(),
+        n_days=len(days),
+        currency=currency,
+        capital_inicial=round(capital_inicial, 2),
+        capital_final=round(capital_final, 2),
+        cash_final=round(last.cash, 2) if last else 0.0,
+        holdings_value_final=round(last.holdings_value, 2) if last else 0.0,
+        absolute_change=round(absolute_change, 2),
+        pct_change=round(pct_change, 4) if pct_change is not None else None,
+        max_capital=round(max(totals), 2) if totals else 0.0,
+        min_capital=round(min(totals), 2) if totals else 0.0,
+        max_drawdown_pct=round(max_dd, 4),
+        total_deposits=round(total_deposits, 2),
+        total_withdrawals=round(total_withdrawals, 2),
+        net_inflows=round(net_inflows, 2),
+        total_commissions=round(total_commissions, 2),
+        total_fees=round(total_fees, 2),
+        total_dividends=round(total_dividends, 2),
+        total_interest=round(total_interest, 2),
+        pnl_excluding_inflows=round(pnl_excluding_inflows, 2),
+        open_positions=open_positions,
+    )
+
+
+def _dedupe(items: list[str]) -> list[str]:
+    seen = set()
+    out = []
+    for it in items:
+        if it and it not in seen:
+            seen.add(it)
+            out.append(it)
+    return out

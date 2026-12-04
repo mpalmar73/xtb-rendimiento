@@ -1,0 +1,49 @@
+# Bytecode / entornos
+__pycache__/
+*.py[cod]
+*.pyo
+.venv/
+venv/
+env/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Build
+build/
+dist/
+*.egg-info/
+*.egg
+
+# --- Datos personales (NO subir a git) ---
+# Tus exportaciones de XTB y precios no deben versionarse.
+/data/
+/output/
+/*.xlsx
+/*.xls
+/*.xlsm
+/*.xlsb
+*.xlsx
+*.xls
+*.xlsm
+*.xlsb
+
+# Caché de precios descargados
+/.prices-cache/
+
+# Re-incluir archivos sintéticos de ejemplo y tests (no son datos reales)
+!examples/*.xlsx
+!examples/prices/*.csv
+!tests/fixtures/*.xlsx
+!tests/fixtures/*.csv
+
+# Precios locales offline (por defecto ./prices en la raíz)
+/prices/
+
+# Mapa de símbolos personal (opcional): si lo usas, mejor no versionarlo
+# symbol_map.csv
+
+# Misc
+.DS_Store
+Thumbs.db
+*.log

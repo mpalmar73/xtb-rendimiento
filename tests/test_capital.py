@@ -1,0 +1,128 @@
+from __future__ import annotations
+
+from datetime import date, datetime
+
+import pytest
+
+from conftest import make_export
+
+from xtb_capital.capital import compute_capital
+from xtb_capital.prices import FakeProvider, PriceService
+
+
+def test_daily_capital_math(fake_price_service):
+    # SAN cierra siempre a 5.0 en `san_prices`, pero el 1/5 la venta es a 6.
+    # Para este test, fijamos SAN=5 todos los días.
+    svc = PriceService(FakeProvider({"SAN": {date(2024, 1, d): 5.0 for d in range(1, 15)}}, currency="EUR"),
+                       account_currency="EUR")
+    exp = make_export()
+    res = compute_capital(exp, svc, account_currency="EUR",
+                          start=date(2024, 1, 1), end=date(2024, 1, 7))
+
+    days = {d.day: d for d in res.days}
+    # 1/1: solo efectivo
+    assert days[date(2024, 1, 1)].total == pytest.approx(1000.0)
+    assert days[date(2024, 1, 1)].cash == pytest.approx(1000.0)
+    assert days[date(2024, 1, 1)].holdings_value == pytest.approx(0.0)
+    # 1/2: compra 10@5 (-50) + comisión (-1); holdings 10 * close5; total ~999
+    d2 = days[date(2024, 1, 2)]
+    assert d2.cash == pytest.approx(949.0)
+    assert d2.holdings_value == pytest.approx(50.0)
+    assert d2.total == pytest.approx(999.0)
+    # 1/3 y 1/4 sin cambios (SAN=5)
+    assert days[date(2024, 1, 3)].total == pytest.approx(999.0)
+    assert days[date(2024, 1, 4)].total == pytest.approx(999.0)
+    # 1/5: venta +60 -1; holdings 0; efectivo 1008
+    d5 = days[date(2024, 1, 5)]
+    assert d5.cash == pytest.approx(1008.0)
+    assert d5.holdings_value == pytest.approx(0.0)
+    assert d5.total == pytest.approx(1008.0)
+    # fin de semana: sin eventos, capital constante
+    assert days[date(2024, 1, 6)].total == pytest.approx(1008.0)
+    assert days[date(2024, 1, 7)].total == pytest.approx(1008.0)
+
+    s = res.summary
+    assert s.capital_inicial == pytest.approx(1000.0)
+    assert s.capital_final == pytest.approx(1008.0)
+    assert s.absolute_change == pytest.approx(8.0)
+    assert s.total_commissions == pytest.approx(-2.0)  # XTB registra comisiones con signo
+    assert s.n_days == 7
+
+
+def test_holdings_valued_at_day_close(fake_price_service):
+    """Un activo que sube revaloriza el capital a cierre del día."""
+    prices = {"SAN": {date(2024, 1, 1): 5.0, date(2024, 1, 2): 5.0,
+                      date(2024, 1, 3): 10.0, date(2024, 1, 4): 10.0, date(2024, 1, 5): 6.0}}
+    svc = PriceService(FakeProvider(prices, currency="EUR"), account_currency="EUR")
+    exp = make_export()
+    res = compute_capital(exp, svc, account_currency="EUR",
+                          start=date(2024, 1, 1), end=date(2024, 1, 3))
+    days = {d.day: d for d in res.days}
+    # 1/3 SAN=10, sigue 10 acciones (no vendida hasta 1/5)
+    assert days[date(2024, 1, 3)].holdings_value == pytest.approx(100.0)
+    assert days[date(2024, 1, 3)].total == pytest.approx(949.0 + 100.0)
+
+
+def test_weekend_uses_last_close(fake_price_service):
+    exp = make_export()
+    res = compute_capital(exp, fake_price_service, account_currency="EUR",
+                          start=date(2024, 1, 5), end=date(2024, 1, 8))
+    # no holdings after sell on 1/5; just check it runs
+    assert len(res.days) == 4
+
+
+def test_fx_conversion_to_account_currency():
+    """Activo en USD, cuenta EUR: se convierte con FX diario."""
+    days = [date(2024, 1, d) for d in range(1, 8)]
+    data = {
+        "AAPL": {d: 100.0 for d in days},          # precio USD
+        "EURUSD=X": {d: 2.0 for d in days},        # 1 EUR = 2 USD  => 1 USD = 0.5 EUR
+    }
+    # necesitamos FX USD->EUR; Yahoo usaría USDEUR=X. Construimos ambos.
+    data["USDEUR=X"] = {d: 0.5 for d in days}
+    svc = PriceService(FakeProvider(data, currency="USD", currencies={"AAPL": "USD"}),
+                       account_currency="EUR")
+
+    from xtb_capital.xtb import CashOperation, Position, XTBExport
+    exp = XTBExport(
+        cash_operations=[CashOperation(kind="deposit", raw_type="Deposit", ticker=None,
+                                       timestamp=datetime(2024, 1, 1, 9, 0), amount=100.0)],
+        open_positions=[Position(ticker="AAPL", direction="BUY", volume=1,
+                                 open_time=datetime(2024, 1, 1, 10, 0), open_price=100.0)],
+    )
+    res = compute_capital(exp, svc, account_currency="EUR", start=date(2024, 1, 1), end=date(2024, 1, 3))
+    d = res.days[-1]
+    # 1 acción * 100 USD * 0.5 (USD->EUR) = 50 EUR
+    assert d.holdings_value == pytest.approx(50.0)
+
+
+def test_start_end_validation(fake_price_service):
+    exp = make_export()
+    with pytest.raises(ValueError):
+        compute_capital(exp, fake_price_service, start=date(2024, 1, 5), end=date(2024, 1, 1))
+
+
+def test_open_position_valued_each_day():
+    """Posición abierta (no cerrada) sigue valorándose día a día."""
+    days = [date(2024, 1, d) for d in range(1, 10)]
+    prices = {"AAPL": {date(2024, 1, 1): 100.0, date(2024, 1, 2): 100.0,
+                       date(2024, 1, 3): 110.0, date(2024, 1, 4): 110.0, date(2024, 1, 5): 120.0,
+                       date(2024, 1, 6): 120.0, date(2024, 1, 7): 120.0, date(2024, 1, 8): 120.0,
+                       date(2024, 1, 9): 120.0}}
+    svc = PriceService(FakeProvider(prices, currency="EUR"), account_currency="EUR")
+    from xtb_capital.xtb import CashOperation, Position, XTBExport
+    exp = XTBExport(
+        cash_operations=[
+            CashOperation(kind="deposit", raw_type="Deposit", ticker=None,
+                          timestamp=datetime(2024, 1, 1, 9, 0), amount=100.0),
+            CashOperation(kind="stock_purchase", raw_type="Stock purchase", ticker="AAPL",
+                          timestamp=datetime(2024, 1, 2, 10, 0), amount=-100.0),
+        ],
+        open_positions=[Position(ticker="AAPL", direction="BUY", volume=1,
+                                 open_time=datetime(2024, 1, 2, 10, 0), open_price=100.0)],
+    )
+    res = compute_capital(exp, svc, account_currency="EUR", start=date(2024, 1, 2), end=date(2024, 1, 9))
+    totals = {d.day: d.total for d in res.days}
+    assert totals[date(2024, 1, 3)] == pytest.approx(110.0)
+    assert totals[date(2024, 1, 5)] == pytest.approx(120.0)
+    assert res.summary.open_positions  # sigue abierta
