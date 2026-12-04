@@ -282,7 +282,7 @@ def compute_capital(
         ))
         prev_total = total
 
-    summary = _build_summary(day_results, cash_ops, account_currency)
+    summary = _build_summary(day_results, cash_ops, account_currency, start, end)
     warnings = _dedupe(warnings)
 
     return CapitalResult(
@@ -358,7 +358,8 @@ def _check_missing_prices(ticker, price_series, events, days, warnings) -> None:
         )
 
 
-def _build_summary(days: list[DayCapital], cash_ops, currency: str) -> CapitalSummary:
+def _build_summary(days: list[DayCapital], cash_ops, currency: str,
+                   start: date, end: date) -> CapitalSummary:
     totals = [d.total for d in days]
     capital_inicial = totals[0] if totals else 0.0
     capital_final = totals[-1] if totals else 0.0
@@ -372,23 +373,30 @@ def _build_summary(days: list[DayCapital], cash_ops, currency: str) -> CapitalSu
         if peak > 0:
             max_dd = max(max_dd, (peak - t) / peak)
 
-    def sum_kind(*kinds: str) -> float:
-        return sum(o.amount for o in cash_ops if o.kind in kinds)
+    # Operaciones dentro del periodo analizado [start, end]
+    period_ops = [o for o in cash_ops if start <= o.date <= end]
+    # Inflows que afectan al cambio: `capital_inicial` ya incluye los de `start`.
+    after_start_ops = [o for o in cash_ops if start < o.date <= end]
 
-    total_deposits = sum_kind(OperationKind.DEPOSIT)
-    total_withdrawals_raw = sum_kind(OperationKind.WITHDRAWAL)
+    def sum_kind(ops, *kinds: str) -> float:
+        return sum(o.amount for o in ops if o.kind in kinds)
+
+    total_deposits = sum_kind(period_ops, OperationKind.DEPOSIT)
+    total_withdrawals_raw = sum_kind(period_ops, OperationKind.WITHDRAWAL)
     # XTB suele registrar retiradas con importe negativo; mostramos el módulo.
     total_withdrawals = -total_withdrawals_raw
     net_inflows = total_deposits + total_withdrawals_raw
 
-    total_commissions = sum_kind(OperationKind.COMMISSION)
-    total_fees = sum_kind(OperationKind.FEE)
-    total_dividends = sum_kind(OperationKind.DIVIDEND)
-    total_interest = sum_kind(OperationKind.INTEREST)
+    total_commissions = sum_kind(period_ops, OperationKind.COMMISSION)
+    total_fees = sum_kind(period_ops, OperationKind.FEE)
+    total_dividends = sum_kind(period_ops, OperationKind.DIVIDEND)
+    total_interest = sum_kind(period_ops, OperationKind.INTEREST)
 
     absolute_change = capital_final - capital_inicial
     pct_change = (absolute_change / capital_inicial) if abs(capital_inicial) > 1e-9 else None
-    pnl_excluding_inflows = absolute_change - net_inflows
+    pnl_net_inflows = (sum_kind(after_start_ops, OperationKind.DEPOSIT)
+                       + sum_kind(after_start_ops, OperationKind.WITHDRAWAL))
+    pnl_excluding_inflows = absolute_change - pnl_net_inflows
 
     open_positions = list(last.positions) if last else []
 

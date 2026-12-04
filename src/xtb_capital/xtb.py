@@ -94,9 +94,8 @@ _KIND_KEYWORDS: list[tuple[str, list[str]]] = [
         "commission", "comision", "comisiones", "comision de", "comission",
     ]),
     (OperationKind.FEE, [
-        "fee", "tasa", "cargo", "gasto", "coste", "costo", "cuota",
+        "fee", "tasa", "gasto", "coste", "costo", "cuota",
         "mantenimiento", "financing fee", "administration", "administrativ",
-        "comision" ,  # por si acaso
     ]),
     (OperationKind.INTEREST, [
         "interest", "interes", "intereses", "free funds interest",
@@ -120,7 +119,7 @@ _KIND_KEYWORDS: list[tuple[str, list[str]]] = [
     ]),
     (OperationKind.WITHDRAWAL, [
         "withdrawal", "withdraw", "retirada", "extraccion", "retiro",
-        "transfer out", "outgoing transfer", "debit", "cargo en cuenta",
+        "transfer out", "outgoing transfer", "debit",
         "cash withdrawal", "retirada de efectivo",
     ]),
     (OperationKind.SWAP, ["swap", "rollover swap", "overnight", "financing"]),

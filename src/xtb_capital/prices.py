@@ -255,15 +255,15 @@ class CsvProvider:
         self.prices_dir = Path(prices_dir)
 
     def fetch_daily(self, symbol: str, start: date, end: date) -> DailyCloses:
-        try:
-            import pandas as pd
-        except ImportError as exc:  # pragma: no cover
-            raise PriceUnavailable("Se necesita pandas para el proveedor CSV.") from exc
-
         if not self.prices_dir.exists():
             raise PriceUnavailable(f"No existe el directorio de precios: {self.prices_dir}")
 
-        closes, currency = self._read_for(symbol)
+        try:
+            closes, currency = self._read_for(symbol)
+        except PriceUnavailable:
+            raise
+        except Exception as exc:  # noqa: BLE001 - CSV corrupto etc.
+            raise PriceUnavailable(f"No se pudo leer precios CSV para '{symbol}': {exc}") from exc
         # Filtramos al rango pedido pero dejamos un margen para rellenar.
         lo = start - timedelta(days=14)
         filtered = {d: v for d, v in closes.items() if lo <= d <= end + timedelta(days=1)}
