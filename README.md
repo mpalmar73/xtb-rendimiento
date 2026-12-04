@@ -181,6 +181,28 @@ examples/      # Generador de ejemplo sintético + precios de muestra
 tests/         # Tests (pytest), con proveedor de precios falso, sin red
 ```
 
+## Regenerar informes al actualizar los .xlsx
+
+Cuando vuelvas a exportar de XTB (o añadas/quites ficheros `.xlsx` en
+`xtb/`), no hace falta repetir comandos: un script escanea `xtb/`, recalcula
+y regenera los HTML en `output/` (por cuenta + combinado). Tus datos no se
+versionan.
+
+```powershell
+python scripts/regenerate.py                 # una vez
+.\scripts\regenerate.ps1                     # wrapper Windows
+python scripts/regenerate.py --end today     # hasta hoy
+python scripts/regenerate.py --watch         # vigilar la carpeta y regenerar al cambiar
+```
+
+Opciones: `--xtb-dir`, `--output-dir`, `--combined-currency EUR`,
+`--no-combined`, `--offline --prices-dir`, `--no-cache`, `--symbol-map`,
+`--start/--end`, `--watch --interval`. Ver `python scripts/regenerate.py -h`.
+
+**Skill de OpenCode**: `.opencode/skills/xtb-regenerate/SKILL.md`. El agente
+lo carga automáticamente (`@xtb-regenerate`) y sabe exactamente qué hacer
+cuando cambian los ficheros XTB: ejecutar `python scripts/regenerate.py`.
+
 ## Tests
 
 ```powershell
