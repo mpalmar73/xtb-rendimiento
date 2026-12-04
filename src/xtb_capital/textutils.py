@@ -8,6 +8,7 @@ con el formato concreto de cada exportación.
 
 from __future__ import annotations
 
+import math
 import re
 import unicodedata
 from datetime import date, datetime, time
@@ -65,7 +66,14 @@ def parse_number(value: Any) -> float | None:
     if isinstance(value, bool):
         return None
     if isinstance(value, (int, float)):
-        return float(value)
+        result = float(value)
+        # pandas usa NaN para celdas vacías; no es un número válido
+        if math.isnan(result) or math.isinf(result):
+            return None
+        return result
+    # pandas.NA / None-like
+    if type(value).__name__ in ("NAType", "NaTType"):
+        return None
     # Las fechas nunca son un número (aunque pandas las pase como objeto)
     if isinstance(value, (datetime, date, time)):
         return None
@@ -181,6 +189,10 @@ def parse_datetime(value: Any) -> datetime | None:
     """
     if value is None:
         return None
+    if isinstance(value, float) and math.isnan(value):
+        return None
+    if type(value).__name__ in ("NAType", "NaTType"):
+        return None
     if isinstance(value, datetime):
         return _drop_tz(value)
     if isinstance(value, date):
@@ -246,6 +258,8 @@ def _drop_tz(dt: datetime) -> datetime:
 
 def _from_excel_serial(serial: float) -> datetime | None:
     """Convierte un número de serie de Excel (días desde 1899-12-30)."""
+    if math.isnan(serial) or math.isinf(serial):
+        return None
     if serial < 1 or serial > 60000:
         return None
     # Excel 1900 date system con el bug del año 1900; epoch 1899-12-30 funciona.
