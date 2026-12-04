@@ -22,9 +22,11 @@ Uso rápido sin instalar el paquete: este script añade ``src/`` a sys.path.
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 import time
 import warnings
+from datetime import datetime
 from pathlib import Path
 
 # Silenciar el aviso cosmético de openpyxl sobre estilos en Excel XTB
@@ -104,6 +106,9 @@ def regenerate(
     title_prefix: str = "Evolución de mi capital",
     make_combined: bool = True,
     quiet: bool = False,
+    emit_json: bool = True,
+    json_dir: Path | None = None,
+    make_html: bool = True,
 ) -> list[Path]:
     """Regenera todos los HTML. Devuelve las rutas escritas."""
     def log(msg: str) -> None:
@@ -130,6 +135,13 @@ def regenerate(
             use_cache=use_cache,
         )
 
+    json_dir = json_dir or (ROOT / "web" / "public" / "data")
+    manifest: dict = {"generated": datetime.now().isoformat(timespec="seconds"),
+                      "combined_currency": (combined_currency or "EUR").upper(),
+                      "accounts": [], "combined": None}
+    if emit_json:
+        json_dir.mkdir(parents=True, exist_ok=True)
+
     log(f"Encontrados {len(files)} fichero(s) XTB en {xtb_dir}")
 
     # ---- Informe por cuenta ---- #
@@ -144,11 +156,25 @@ def regenerate(
         except Exception as exc:  # noqa: BLE001 - no abortar todo el lote
             log(f"  ! {xlsx.name}: no se pudo procesar ({exc}); se omite.")
             continue
-        out = output_dir / f"{xlsx.stem}.html"
-        out.write_text(render_html(result, title=f"{title_prefix} — {xlsx.stem}", source_file=str(xlsx)),
-                       encoding="utf-8")
-        written.append(out)
-        log(f"  + {xlsx.name} [{account_ccy}] -> {out}")
+        if make_html:
+            out = output_dir / f"{xlsx.stem}.html"
+            out.write_text(render_html(result, title=f"{title_prefix} — {xlsx.stem}", source_file=str(xlsx)),
+                           encoding="utf-8")
+            written.append(out)
+            log(f"  + {xlsx.name} [{account_ccy}] -> {out}")
+        if emit_json:
+            jname = f"{xlsx.stem}.json"
+            jpath = json_dir / jname
+            payload = _result_json(result, kind="account", title=xlsx.stem, source=str(xlsx))
+            jpath.write_text(json.dumps(payload, ensure_ascii=False, indent=1), encoding="utf-8")
+            written.append(jpath)
+            manifest["accounts"].append({
+                "id": xlsx.stem, "name": xlsx.stem, "file": xlsx.name,
+                "account_currency": account_ccy, "json": jname,
+                "n_days": result.summary.n_days,
+                "capital_final": result.summary.capital_final,
+            })
+            log(f"    json -> {jpath}")
 
     # ---- Informe combinado multi-cuenta ---- #
     if make_combined and len(files) > 1:
@@ -162,15 +188,42 @@ def regenerate(
                 start=start,
                 end=end,
             )
-            out = output_dir / f"capital_TOTAL_{combined_ccy}.html"
-            out.write_text(render_html(combined, title=f"{title_prefix} — TOTAL ({combined_ccy})",
-                                       source_file=", ".join(p.name for p in files)), encoding="utf-8")
-            written.append(out)
-            log(f"  + combinado ({len(files)} cuentas) [{combined_ccy}] -> {out}")
+            if make_html:
+                out = output_dir / f"capital_TOTAL_{combined_ccy}.html"
+                out.write_text(render_html(combined, title=f"{title_prefix} — TOTAL ({combined_ccy})",
+                                           source_file=", ".join(p.name for p in files)), encoding="utf-8")
+                written.append(out)
+                log(f"  + combinado ({len(files)} cuentas) [{combined_ccy}] -> {out}")
+            if emit_json:
+                jname = f"capital_TOTAL_{combined_ccy}.json"
+                jpath = json_dir / jname
+                payload = _result_json(combined, kind="combined", title=f"TOTAL {combined_ccy}",
+                                       source=", ".join(p.name for p in files))
+                jpath.write_text(json.dumps(payload, ensure_ascii=False, indent=1), encoding="utf-8")
+                written.append(jpath)
+                manifest["combined"] = {"id": f"capital_TOTAL_{combined_ccy}", "account_currency": combined_ccy,
+                                        "json": jname, "n_accounts": len(files),
+                                        "n_days": combined.summary.n_days, "capital_final": combined.summary.capital_final}
+                log(f"    json -> {jpath}")
         except Exception as exc:  # noqa: BLE001
             log(f"  ! no se pudo generar el informe combinado ({exc}).")
 
+    if emit_json:
+        (json_dir / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=1), encoding="utf-8")
+
     return written
+
+
+def _result_json(result, *, kind: str, title: str, source: str) -> dict:
+    """Serializa un CapitalResult a JSON estable para consumir desde la web."""
+    data = result.as_dict()
+    return {
+        "kind": kind,
+        "title": title,
+        "source": source,
+        "generated": datetime.now().isoformat(timespec="seconds"),
+        **data,
+    }
 
 
 def snapshot(files: list[Path]) -> dict[str, tuple[float, int]]:
@@ -222,6 +275,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--cache-dir", default=".prices-cache", help="Caché de precios")
     p.add_argument("--no-cache", action="store_true", help="No usar caché de precios")
     p.add_argument("--no-combined", action="store_true", help="No generar informe combinado")
+    p.add_argument("--no-json", action="store_true", help="No emitir JSON (solo HTML)")
+    p.add_argument("--no-html", action="store_true", help="No emitir HTML (solo JSON)")
+    p.add_argument("--json-dir", default=None, help="Carpeta de salida JSON. Def: web/public/data")
     p.add_argument("--title", default="Evolución de mi capital", help="Título")
     p.add_argument("--watch", action="store_true", help="Vigilar la carpeta y regenerar al cambiar")
     p.add_argument("--interval", type=float, default=5.0, help="Segundos entre comprobaciones en --watch. Def: 5")
@@ -252,6 +308,9 @@ def main(argv: list[str] | None = None) -> int:
         title_prefix=args.title,
         make_combined=not args.no_combined,
         quiet=args.quiet,
+        emit_json=not args.no_json,
+        make_html=not args.no_html,
+        json_dir=((ROOT / args.json_dir) if args.json_dir and not Path(args.json_dir).is_absolute() else (Path(args.json_dir) if args.json_dir else None)),
     )
 
     if args.watch:

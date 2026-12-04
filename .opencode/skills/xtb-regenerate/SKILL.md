@@ -42,6 +42,10 @@ módulos de `src/xtb_capital`. Requiere internet para precios de Yahoo **salvo
 - **Salida**: `output/`. Por cada cuenta `output/<nombre-del-fichero>.html`.
   Si hay **más de una cuenta**, también `output/capital_TOTAL_<MONEDA>.html`.
   `output/` está en `.gitignore`.
+- **JSON para la app Angular**: además emite `web/public/data/<nombre>.json`
+  + `manifest.json` (por cuenta + combinado). `web/public/data/` está en
+  `.gitignore`. Desactivar con `--no-json`; solo JSON con `--no-html`;
+  otra carpeta con `--json-dir`.
 
 ## Tus cuentas (este repo)
 

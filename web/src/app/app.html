@@ -1,0 +1,180 @@
+<div class="wrap">
+  <header>
+    <h1>Evolución de mi capital</h1>
+    <p class="subtitle">
+      Datos generados por <code>python scripts/regenerate.py</code> (XTB → JSON) ·
+      capital total = efectivo + valor de activos a cierre
+    </p>
+  </header>
+
+  @if (error(); as err) {
+    <div class="error">⚠️ {{ err }}</div>
+  }
+
+  <section class="panel controls">
+    <label>
+      Vista
+      <select [value]="selectedJson()" (change)="onSelectChange($any($event.target).value)">
+        @for (c of choices(); track c.id) {
+          <option [value]="c.json">{{ c.label }}</option>
+        }
+      </select>
+    </label>
+
+    <label>Desde
+      <input type="date" [value]="fromDate()" (change)="setFrom($any($event.target).value)" [max]="toDate()">
+    </label>
+    <label>Hasta
+      <input type="date" [value]="toDate()" (change)="setTo($any($event.target).value)" [min]="fromDate()">
+    </label>
+
+    <button type="button" (click)="preset(30)">30 días</button>
+    <button type="button" (click)="preset(90)">90 días</button>
+    <button type="button" (click)="preset(365)">1 año</button>
+    <button type="button" (click)="preset('ytd')">Año en curso</button>
+    <button type="button" (click)="preset('all')">Todo</button>
+    <button type="button" class="ghost" (click)="resetRange()">Restablecer</button>
+  </section>
+
+  @if (loading()) {
+    <p class="muted">Cargando…</p>
+  } @else if (data(); as d) {
+
+    @let s = summary();
+
+    <p class="range-note">
+      {{ filtered().length }} día(s) · {{ fmtDate(s.start_date) }} → {{ fmtDate(s.end_date) }} · {{ currency() }}
+    </p>
+
+    <!-- KPIs del rango filtrado -->
+    <div class="cards">
+      <div class="card"><div class="label">Capital inicial</div><div class="value">{{ fmtMoney(s.capital_inicial) }}</div></div>
+      <div class="card"><div class="label">Capital final</div><div class="value">{{ fmtMoney(s.capital_final) }}</div></div>
+      <div class="card" [class.pos]="s.cambio >= 0" [class.neg]="s.cambio < 0">
+        <div class="label">Cambio</div><div class="value">{{ fmtMoney(s.cambio) }}</div></div>
+      <div class="card" [class.pos]="s.rentabilidad !== null && s.rentabilidad >= 0" [class.neg]="s.rentabilidad !== null && s.rentabilidad < 0">
+        <div class="label">Rentabilidad</div><div class="value">{{ fmtPct(s.rentabilidad) }}</div></div>
+      <div class="card highlight" [class.pos]="s.is_profit" [class.neg]="!s.is_profit">
+        <div class="label">Beneficio / Pérdida sin aportaciones</div>
+        <div class="value">{{ fmtMoney(s.resultado_sin_aportaciones) }}</div>
+        <div class="sub">{{ s.is_profit ? '📈 Beneficio' : '📉 Pérdida' }}</div></div>
+      <div class="card"><div class="label">Efectivo</div><div class="value">{{ fmtMoney(s.cash_final) }}</div></div>
+      <div class="card"><div class="label">Valor en activos</div><div class="value">{{ fmtMoney(s.holdings_value_final) }}</div></div>
+      <div class="card"><div class="label">Máx. caída</div><div class="value neg">{{ fmtPct(s.max_drawdown_pct) }}</div></div>
+    </div>
+
+    <!-- Gráfico -->
+    <section class="panel">
+      <h2>Evolución diaria</h2>
+      <app-capital-chart [days]="filtered()" [currency]="currency()"></app-capital-chart>
+    </section>
+
+    <!-- Análisis P&L del rango -->
+    <div class="two-col">
+      <section class="panel">
+        <h2>Aportaciones y resultado en el rango</h2>
+        <table>
+          <tbody>
+            <tr><td>Cambio total de capital</td><td class="num">{{ fmtMoney(s.cambio) }}</td></tr>
+            <tr><td>− Aportaciones netas en el rango</td><td class="num">{{ fmtMoney(s.net_inflows_window) }}</td></tr>
+            <tr class="strong"><td>= Resultado sin aportaciones</td>
+                <td class="num" [class.pos]="s.is_profit" [class.neg]="!s.is_profit">{{ fmtMoney(s.resultado_sin_aportaciones) }}</td></tr>
+            <tr><td class="indent">Aportaciones</td><td class="num">{{ fmtMoney(s.aportaciones) }}</td></tr>
+            <tr><td class="indent">Retiradas</td><td class="num">{{ fmtMoney(s.retiradas) }}</td></tr>
+            <tr><td class="indent">Traspasos</td><td class="num">{{ fmtMoney(s.traspasos) }}</td></tr>
+          </tbody>
+        </table>
+      </section>
+
+      <section class="panel">
+        <h2>Costes y rendimiento en el rango</h2>
+        <table>
+          <tbody>
+            <tr><td>Comisiones</td><td class="num">{{ fmtMoney(s.comisiones) }}</td></tr>
+            <tr><td>Otros gastos</td><td class="num">{{ fmtMoney(s.otros_gastos) }}</td></tr>
+            <tr><td>Dividendos</td><td class="num">{{ fmtMoney(s.dividendos) }}</td></tr>
+            <tr><td>Intereses</td><td class="num">{{ fmtMoney(s.intereses) }}</td></tr>
+            <tr><td>Impuestos</td><td class="num">{{ fmtMoney(s.impuestos) }}</td></tr>
+            <tr class="strong"><td>Capital mín / máx en el rango</td><td class="num">{{ fmtMoney(s.min_capital) }} / {{ fmtMoney(s.max_capital) }}</td></tr>
+          </tbody>
+        </table>
+      </section>
+    </div>
+
+    <!-- Posiciones abiertas al final del rango -->
+    <section class="panel">
+      <h2>Posiciones abiertas al final del rango</h2>
+      @if (openPositions().length === 0) {
+        <p class="muted">Sin posiciones abiertas.</p>
+      } @else {
+        <table>
+          <thead><tr><th>Ticker</th><th>Símbolo</th><th class="num">Cantidad</th><th class="num">Precio cierre</th><th class="num">Valor</th></tr></thead>
+          <tbody>
+            @for (p of openPositions(); track p.ticker) {
+              <tr>
+                <td>{{ p.ticker }}</td><td>{{ p.symbol_used }}</td>
+                <td class="num">{{ fmtNum(p.quantity, 4) }}</td>
+                <td class="num">{{ fmtMoney(p.price) }}</td>
+                <td class="num strong">{{ fmtMoney(p.value) }}</td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      }
+    </section>
+
+    <!-- Detalle día a día -->
+    <section class="panel">
+      <h2>Detalle día a día ({{ filtered().length }})</h2>
+      <div class="table-wrap">
+        <table>
+          <thead><tr>
+            <th>Fecha</th><th class="num">Efectivo</th><th class="num">Valor activos</th>
+            <th class="num">Capital total</th><th class="num">Δ día</th><th class="num">Δ %</th><th class="num">Inflow</th>
+          </tr></thead>
+          <tbody>
+            @for (day of filteredDaysDesc(); track day.date) {
+              <tr>
+                <td>{{ fmtDate(day.date) }}</td>
+                <td class="num">{{ fmtMoney(day.cash) }}</td>
+                <td class="num">{{ fmtMoney(day.holdings_value) }}</td>
+                <td class="num strong">{{ fmtMoney(day.total) }}</td>
+                <td class="num" [class.pos]="day.day_change >= 0" [class.neg]="day.day_change < 0">{{ fmtMoney(day.day_change) }}</td>
+                <td class="num" [class.pos]="(day.day_change_pct ?? 0) >= 0" [class.neg]="(day.day_change_pct ?? 0) < 0">{{ fmtPct(day.day_change_pct) }}</td>
+                <td class="num muted">{{ fmtMoney(day.net_inflow) }}</td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- Equivalencia de símbolos -->
+    @if (resolvedSymbols().length) {
+      <section class="panel">
+        <h2>Equivalencia de símbolos (XTB → proveedor)</h2>
+        <table>
+          <thead><tr><th>Ticker XTB</th><th>Símbolo proveedor</th><th>Moneda</th><th class="num">Cierres</th></tr></thead>
+          <tbody>
+            @for (r of resolvedSymbols(); track r.xtb_ticker) {
+              <tr><td>{{ r.xtb_ticker }}</td><td>{{ r.symbol_used }}</td><td>{{ r.instrument_currency }}</td><td class="num">{{ r.n_prices }}</td></tr>
+            }
+          </tbody>
+        </table>
+      </section>
+    }
+
+    <!-- Avisos -->
+    @if (warnings().length) {
+      <section class="panel">
+        <h2>Avisos</h2>
+        <ul class="warnings">@for (w of warnings(); track w) { <li>{{ w }}</li> }</ul>
+      </section>
+    }
+
+    <p class="muted footer">
+      Fuente: {{ d.source }} · proveedor {{ d.provider }} · generado {{ d.generated }}.
+      No es asesoramiento financiero. Los valores pueden diferir ligeramente de XTB.
+    </p>
+  }
+</div>

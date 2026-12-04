@@ -117,6 +117,9 @@ def compute_combined_capital(
     resolved_symbols: list[dict] = []
     total_ops = 0
     total_holding_events = 0
+    _FLOW_FIELDS = ("deposits", "withdrawals", "transfers", "net_inflow",
+                    "commissions", "fees", "dividends", "interest", "taxes")
+    combined_flows = {d: {f: 0.0 for f in _FLOW_FIELDS} for d in days}
 
     for exp, acc_ccy, label in loaded:
         svc = price_service_factory(acc_ccy)
@@ -140,6 +143,8 @@ def compute_combined_capital(
             fx = fx_series.get(d, 1.0) or 1.0
             combined_cash[d] += sd.cash * fx
             combined_hold[d] += sd.holdings_value * fx
+            for field in _FLOW_FIELDS:
+                combined_flows[d][field] += getattr(sd, field, 0.0) * fx
 
         # Convertir operaciones de efectivo a moneda combinada para el resumen
         for op in exp.cash_operations:
@@ -156,7 +161,8 @@ def compute_combined_capital(
         change = 0.0 if prev_total is None else total - prev_total
         pct = None if prev_total is None or abs(prev_total) < 1e-9 else (total - prev_total) / prev_total
         combined_days.append(DayCapital(day=d, cash=cash, holdings_value=hold, total=total,
-                                        day_change=change, day_change_pct=pct))
+                                        day_change=change, day_change_pct=pct,
+                                        **combined_flows.get(d, {})))
         prev_total = total
 
     summary = _build_summary(combined_days, combined_ops, combined_currency, g_start, g_end, [])

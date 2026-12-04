@@ -56,6 +56,16 @@ class DayCapital:
     day_change: float = 0.0
     day_change_pct: float | None = None
     positions: list[PositionSnapshot] = field(default_factory=list)
+    # Flujos del día (para filtrar rangos y calcular P&L sin aportaciones)
+    deposits: float = 0.0
+    withdrawals: float = 0.0
+    transfers: float = 0.0
+    net_inflow: float = 0.0
+    commissions: float = 0.0
+    fees: float = 0.0
+    dividends: float = 0.0
+    interest: float = 0.0
+    taxes: float = 0.0
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -65,6 +75,16 @@ class DayCapital:
             "total": round(self.total, 2),
             "day_change": round(self.day_change, 2),
             "day_change_pct": None if self.day_change_pct is None else round(self.day_change_pct, 4),
+            "deposits": round(self.deposits, 2),
+            "withdrawals": round(self.withdrawals, 2),
+            "transfers": round(self.transfers, 2),
+            "net_inflow": round(self.net_inflow, 2),
+            "commissions": round(self.commissions, 2),
+            "fees": round(self.fees, 2),
+            "dividends": round(self.dividends, 2),
+            "interest": round(self.interest, 2),
+            "taxes": round(self.taxes, 2),
+            "positions": [p.__dict__ for p in self.positions],
         }
 
 
@@ -246,9 +266,13 @@ def compute_capital(
 
     for d in days:
         # efectivo
+        day_ops = []
         while cash_idx < n_cash and cash_ops_iter[cash_idx].date <= d:
-            cash += cash_ops_iter[cash_idx].amount
+            op = cash_ops_iter[cash_idx]
+            cash += op.amount
+            day_ops.append(op)
             cash_idx += 1
+        flows = _day_flows(day_ops)
         # posiciones
         for t in tickers:
             evs = events_by_ticker[t]
@@ -288,6 +312,7 @@ def compute_capital(
         day_results.append(DayCapital(
             day=d, cash=cash, holdings_value=holdings_value, total=total,
             day_change=day_change, day_change_pct=day_change_pct, positions=positions,
+            **flows,
         ))
         prev_total = total
 
@@ -309,6 +334,31 @@ def compute_capital(
 # --------------------------------------------------------------------------- #
 # Helpers
 # --------------------------------------------------------------------------- #
+
+
+def _day_flows(ops) -> dict[str, float]:
+    """Flujos de efectivo del día por categoría (para P&L por rango)."""
+    k = OperationKind
+    deposits = sum(o.amount for o in ops if o.kind == k.DEPOSIT)
+    withdrawals = sum(o.amount for o in ops if o.kind == k.WITHDRAWAL)
+    transfers = sum(o.amount for o in ops if o.kind == k.TRANSFER)
+    commissions = sum(o.amount for o in ops if o.kind == k.COMMISSION)
+    fees = sum(o.amount for o in ops if o.kind == k.FEE)
+    dividends = sum(o.amount for o in ops if o.kind == k.DIVIDEND)
+    interest = sum(o.amount for o in ops if o.kind == k.INTEREST)
+    taxes = sum(o.amount for o in ops if o.kind in (k.TAX, k.DIVIDEND_TAX, k.INTEREST_TAX))
+    net_inflow = deposits + withdrawals + transfers
+    return {
+        "deposits": round(deposits, 2),
+        "withdrawals": round(withdrawals, 2),
+        "transfers": round(transfers, 2),
+        "net_inflow": round(net_inflow, 2),
+        "commissions": round(commissions, 2),
+        "fees": round(fees, 2),
+        "dividends": round(dividends, 2),
+        "interest": round(interest, 2),
+        "taxes": round(taxes, 2),
+    }
 
 
 def _day_range(start: date, end: date) -> list[date]:

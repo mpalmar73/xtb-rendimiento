@@ -41,6 +41,10 @@ dist/
 # Precios locales offline (por defecto ./prices en la raíz)
 /prices/
 
+# JSON generado para la app Angular (lo produce scripts/regenerate.py)
+/web/public/data/
+!/web/public/data/.gitkeep
+
 # Mapa de símbolos personal (opcional): si lo usas, mejor no versionarlo
 # symbol_map.csv
 

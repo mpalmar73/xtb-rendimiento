@@ -181,6 +181,41 @@ examples/      # Generador de ejemplo sintético + precios de muestra
 tests/         # Tests (pytest), con proveedor de precios falso, sin red
 ```
 
+## Aplicación Angular interactiva (`web/`)
+
+Además del HTML autocontenido, hay una **app Angular** que carga **JSON** y da
+"vida" a los datos. El pipeline es: **Python genera JSON; Angular lo carga**.
+
+```powershell
+python scripts/regenerate.py            # 1) xtb/*.xlsx -> web/public/data/*.json (+manifest) [+ HTML]
+cd web
+npm install                             # 2) (una vez)
+npm start                               # 3) http://localhost:4200
+# producción: npm run build             # web/dist/web
+```
+
+**Qué hace la app:**
+- **Filtrar por fechas** (desde/hasta) con `<input type="date">`; rangos
+  rápidos (30d/90d/1año/YTD/todo); selector de cuenta + **TOTAL combinado**.
+- **Recalcula beneficios/pérdidas en ese rango**: capital inicial/final,
+  cambio, rentabilidad, **resultado sin aportaciones** (¿beneficio/perdida?),
+  aportaciones/retiradas/traspasos, comisiones, otros gastos, dividendos,
+  intereses, impuestos, mín/máx, **máx. caída**, posiciones abiertas.
+- **Gráfico SVG reactivo** (componente `app-capital-chart`) que se actualiza
+  al filtrar; tabla día a día; equivalencia de símbolos; avisos.
+- **Convención fin de día** idéntica al backend Python; `net_inflow` por día
+  para que el P&L del rango cuadre (`d1 < x <= d2`).
+
+**JSON emitido** (`web/public/data/`): por cuenta `<nombre>.json`,
+`capital_TOTAL_<MONEDA>.json`, `manifest.json`. Cada `day` incluye
+`cash/holdings_value/total/day_change/day_change_pct`, `deposits/withdrawals/
+transfers/net_inflow`, `commissions/fees/dividends/interest/taxes`, `positions`.
+Flags: `--no-json`, `--no-html`, `--json-dir`. `web/public/data/` en `.gitignore`.
+
+**Regenerar al actualizar XTB**: vuelve a `python scripts/regenerate.py`
+(o `--watch`); Angular recarga el JSON (recarga la página / `ng serve`
+refresca assets). Ver también skill `@xtb-regenerate`.
+
 ## Regenerar informes al actualizar los .xlsx
 
 Cuando vuelvas a exportar de XTB (o añadas/quites ficheros `.xlsx` en
