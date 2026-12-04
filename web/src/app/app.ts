@@ -1,6 +1,7 @@
 import { Component, computed, inject, signal } from '@angular/core';
 import { CapitalChartComponent } from './capital-chart.component';
 import { CapitalService } from './capital.service';
+import { FileService, XtbFile } from './file.service';
 import { computeFilteredSummary } from './filtered-summary';
 import { CapitalData, FilteredSummary, Manifest } from './models';
 
@@ -15,6 +16,15 @@ interface Choice { id: string; label: string; json: string; }
 })
 export class App {
   private readonly svc = inject(CapitalService);
+  private readonly filesSvc = inject(FileService);
+
+  // --- Mantenimiento de ficheros XTB ---
+  readonly files = signal<XtbFile[]>([]);
+  readonly xtbDir = signal<string>('xtb');
+  readonly uploadSubdir = signal<string>('');
+  readonly fileMsg = signal<string | null>(null);
+  readonly fileBusy = signal<boolean>(false);
+  readonly showFiles = signal<boolean>(false);
 
   readonly manifest = signal<Manifest | null>(null);
   readonly data = signal<CapitalData | null>(null);
@@ -67,6 +77,11 @@ export class App {
   readonly filteredDaysDesc = computed(() => [...this.filtered()].sort((a, b) => b.date.localeCompare(a.date)));
 
   constructor() {
+    this.loadManifest();
+    this.reloadFiles();
+  }
+
+  loadManifest(): void {
     this.svc.loadManifest().subscribe({
       next: (m) => {
         this.manifest.set(m);
@@ -76,6 +91,79 @@ export class App {
       },
       error: (e) => { this.loading.set(false); this.error.set('No se pudo cargar data/manifest.json. Ejecuta `python scripts/regenerate.py`. ' + String(e)); },
     });
+  }
+
+  // --- Mantenimiento de ficheros XTB ---
+  reloadFiles(): void {
+    this.filesSvc.list().subscribe({
+      next: (r) => { this.files.set(r.files ?? []); this.xtbDir.set(r.xtb_dir ?? 'xtb'); },
+      error: () => this.files.set([]),
+    });
+  }
+
+  onUploadPicked(event: Event): void {
+    const input = event.target as HTMLInputElement;
+    const file = input.files?.[0];
+    if (!file) return;
+    this.uploadFile(file);
+    input.value = ''; // permitir volver a subir el mismo
+  }
+
+  uploadFile(file: File): void {
+    if (!file.name.toLowerCase().endsWith('.xlsx')) {
+      this.fileMsg.set('Solo se admiten ficheros .xlsx de XTB.');
+      return;
+    }
+    this.fileBusy.set(true);
+    this.fileMsg.set(`Subiendo ${file.name}…`);
+    this.filesSvc.upload(file, this.uploadSubdir()).subscribe({
+      next: (r) => {
+        this.fileBusy.set(false);
+        if (r.ok) {
+          this.fileMsg.set(`✓ ${file.name} añadido. Regenerando JSON…`);
+          this.afterFilesChanged();
+        } else {
+          this.fileMsg.set('✗ ' + (r.error ?? 'No se pudo subir.'));
+        }
+      },
+      error: (e) => { this.fileBusy.set(false); this.fileMsg.set('✗ Error al subir: ' + String(e)); },
+    });
+  }
+
+  deleteFile(f: XtbFile): void {
+    const ok = confirm(`¿Eliminar ${f.rel}?\nSe volverán a generar los datos.`);
+    if (!ok) return;
+    this.fileBusy.set(true);
+    this.fileMsg.set(`Eliminando ${f.name}…`);
+    this.filesSvc.delete(f.id).subscribe({
+      next: (r) => {
+        this.fileBusy.set(false);
+        if (r.ok) { this.fileMsg.set(`✓ ${f.name} eliminado. Regenerando JSON…`); this.afterFilesChanged(); }
+        else this.fileMsg.set('✗ ' + (r.error ?? 'No se pudo eliminar.'));
+      },
+      error: (e) => { this.fileBusy.set(false); this.fileMsg.set('✗ Error al eliminar: ' + String(e)); },
+    });
+  }
+
+  regenerateNow(): void {
+    this.fileBusy.set(true);
+    this.fileMsg.set('Regenerando JSON…');
+    this.filesSvc.regenerate().subscribe({
+      next: (r) => { this.fileBusy.set(false); this.fileMsg.set(r.ok ? '✓ Datos regenerados.' : '✗ Fallo al regenerar.'); this.afterFilesChanged(); },
+      error: (e) => { this.fileBusy.set(false); this.fileMsg.set('✗ ' + String(e)); },
+    });
+  }
+
+  private afterFilesChanged(): void {
+    this.reloadFiles();
+    // recargar manifest + datos actuales (la regeneración ya corrió en el servidor)
+    setTimeout(() => this.loadManifest(), 100);
+  }
+
+  fmtSize(n: number): string {
+    if (n < 1024) return n + ' B';
+    if (n < 1024 * 1024) return (n / 1024).toFixed(1) + ' KB';
+    return (n / 1024 / 1024).toFixed(1) + ' MB';
   }
 
   select(id: string, json: string): void {

@@ -2,3 +2,7 @@
 pandas>=2.0
 openpyxl>=3.1
 requests>=2.31
+# Servidor único: sirve Angular + API de gestión de ficheros XTB
+flask>=3.0
+flask-cors>=4.0
+

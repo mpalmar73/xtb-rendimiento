@@ -79,6 +79,19 @@ Regenera una vez y luego vigila `xtb/`; al **cambiar/aparecer/quitar** un
 `.xlsx`, vuelve a generar todo. `Ctrl+C` para salir. (No usa servicios
 externos; sondea mtime/tamaño.)
 
+## Servidor único con gestión de ficheros (Angular + backend)
+
+```powershell
+cd web; npm install; npm run build; cd ..
+python server.py            # http://127.0.0.1:5000
+```
+Flask sirve la app Angular + API. En la página, **«Mantenimiento de ficheros
+XTB»**: subir `.xlsx`, eliminar, regenerar. **Cada cambio dispara
+`scripts/regenerate.py`.** API `GET/POST /api/files`, `POST /api/files/upload`,
+`DELETE /api/files/<rel>`, `POST /api/regenerate`. Si el usuario pide "subir/
+borrar XTB desde la web" o "servidor para servir Angular + gestionar ficheros",
+usa `server.py`. 
+
 ## Regenerar solo una cuenta a mano (sin el script)
 
 Si se prefiere el CLI directo (ver `src/xtb_capital/cli.py`):

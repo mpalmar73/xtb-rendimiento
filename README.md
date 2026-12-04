@@ -216,6 +216,42 @@ Flags: `--no-json`, `--no-html`, `--json-dir`. `web/public/data/` en `.gitignore
 (o `--watch`); Angular recarga el JSON (recarga la página / `ng serve`
 refresca assets). Ver también skill `@xtb-regenerate`.
 
+### Servidor único (Angular + backend + gestión de ficheros)
+
+`server.py` (Flask) **sirve la app Angular** y añade **API de gestión de los
+ficheros XTB**, y **regenera los JSON automáticamente** al cambiar algo.
+
+```powershell
+python -m pip install flask flask-cors
+cd web && npm install && npm run build      # construir Angular (web/dist/web)
+cd ..
+python server.py                            # http://127.0.0.1:5000
+```
+
+En la propia página, sección **«Mantenimiento de ficheros XTB»**:
+- **📤 Subir fichero XTB (.xlsx)** (`POST /api/files/upload`, multipart;
+  opcional `subdir`, p.ej. número de cuenta); solo `.xlsx`; evita `~$`. 
+- **🗑 Eliminar** un fichero (`DELETE /api/files/<rel>`, anti path-traversal). 
+- **🔄 Regenerar datos** (`POST /api/regenerate`). 
+- Lista (`GET /api/files`).
+
+**Cada subida/borrado ejecuta `scripts/regenerate.py`** (`subprocess`, cwd=raíz;
+XTB→`web/public/data/*.json` + HTML). Desactivar con `NO_REGEN_ON_CHANGE=1`.
+La app sirve `/data/<json>`. La app Angular se sirve en `/`. 
+
+API:
+```
+GET    /api/health
+GET    /api/files
+POST   /api/files/upload        # form-data file[,subdir]
+DELETE /api/files/<rel>
+POST   /api/regenerate
+GET    /api/manifest
+GET    /data/<name>
+GET    /<path...>               # Angular (fallback index.html)
+```
+Config por entorno: `HOST`, `PORT`, `XTB_DIR`, `NO_REGEN_ON_CHANGE`.
+
 ## Regenerar informes al actualizar los .xlsx
 
 Cuando vuelvas a exportar de XTB (o añadas/quites ficheros `.xlsx` en

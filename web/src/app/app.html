@@ -11,6 +11,58 @@
     <div class="error">⚠️ {{ err }}</div>
   }
 
+  <!-- ===== Mantenimiento de ficheros XTB ===== -->
+  <section class="panel files">
+    <div class="files-head">
+      <button type="button" class="ghost" (click)="showFiles.set(!showFiles())">
+        {{ showFiles() ? '▾' : '▸' }} Mantenimiento de ficheros XTB ({{ files().length }})
+      </button>
+      <a class="link" (click)="showFiles.set(true); reloadFiles()">actualizar lista</a>
+    </div>
+
+    @if (showFiles()) {
+      <div class="files-body">
+        <p class="muted">Carpeta: <code>{{ xtbDir() }}</code></p>
+
+        <!-- Subir fichero -->
+        <div class="upload-row">
+          <label class="upload-btn">
+            📤 Subir fichero XTB (.xlsx)
+            <input type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                   (change)="onUploadPicked($event)" [disabled]="fileBusy()" hidden>
+          </label>
+          <input type="text" class="subdir" placeholder="subcarpeta opcional (p.ej. 50800779)"
+                 [value]="uploadSubdir()" (input)="uploadSubdir.set($any($event.target).value)">
+          <button type="button" (click)="regenerateNow()" [disabled]="fileBusy()">🔄 Regenerar datos</button>
+        </div>
+
+        @if (fileMsg(); as msg) { <p class="file-msg">{{ msg }}</p> }
+
+        <!-- Lista de ficheros -->
+        @if (files().length === 0) {
+          <p class="muted">No hay ficheros .xlsx en la carpeta.</p>
+        } @else {
+          <table class="files-table">
+            <thead><tr><th>Fichero</th><th>Cuenta</th><th class="num">Tamaño</th><th>Modificado</th><th></th></tr></thead>
+            <tbody>
+              @for (f of files(); track f.id) {
+                <tr>
+                  <td><code>{{ f.rel }}</code></td>
+                  <td>{{ f.account_currency }}</td>
+                  <td class="num">{{ fmtSize(f.size) }}</td>
+                  <td class="muted">{{ f.mtime }}</td>
+                  <td class="num">
+                    <button type="button" class="danger" (click)="deleteFile(f)" [disabled]="fileBusy()">🗑 Eliminar</button>
+                  </td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        }
+      </div>
+    }
+  </section>
+
   <section class="panel controls">
     <label>
       Vista

@@ -122,10 +122,17 @@ class YahooProvider:
                 if resp.status_code == 429:
                     time.sleep(1.0 * (attempt + 1))
                     continue
+                # 4xx (salvo 429): símbolo inexistente etc. No reintentar.
+                if 400 <= resp.status_code < 500:
+                    raise PriceUnavailable(
+                        f"Yahoo Finance {resp.status_code} para '{symbol}'"
+                    )
                 resp.raise_for_status()
                 payload = resp.json()
                 return self._parse(symbol, payload)
-            except Exception as exc:  # noqa: BLE001 - queremos reintentar cualquier fallo
+            except PriceUnavailable:
+                raise  # 4xx / no data: no reintentar
+            except Exception as exc:  # noqa: BLE001 - reintentar fallos transitorios
                 last_exc = exc
                 time.sleep(0.3 * (attempt + 1))
 
