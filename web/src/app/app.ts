@@ -35,6 +35,7 @@ export class App {
   readonly selectedJson = signal<string | null>(null);
   readonly fromDate = signal<string>('');
   readonly toDate = signal<string>('');
+  readonly expandedMovementDay = signal<string | null>(null);
 
   readonly choices = computed<Choice[]>(() => {
     const m = this.manifest();
@@ -88,6 +89,10 @@ export class App {
     const rowTop = container.scrollTop + row.getBoundingClientRect().top - containerRect.top;
     const centeredTop = rowTop - (container.clientHeight - row.offsetHeight) / 2;
     container.scrollTo({ top: Math.max(0, centeredTop), behavior: 'smooth' });
+  }
+
+  toggleMovements(date: string): void {
+    this.expandedMovementDay.update((expanded) => expanded === date ? null : date);
   }
 
   constructor() {
@@ -231,6 +236,11 @@ export class App {
     if (v === null || v === undefined || Number.isNaN(v)) return '—';
     return v.toLocaleString('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' ' + this.currency();
   }
+  fmtMovementMoney(v: number | null, currency: string | null): string {
+    if (v === null || Number.isNaN(v)) return '—';
+    return v.toLocaleString('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) +
+      ' ' + (currency ?? this.currency());
+  }
   fmtNum(v: number | null | undefined, decimals = 2): string {
     if (v === null || v === undefined || Number.isNaN(v)) return '—';
     return v.toLocaleString('es-ES', { minimumFractionDigits: decimals, maximumFractionDigits: decimals });
@@ -243,5 +253,8 @@ export class App {
     if (!iso) return '—';
     const [y, m, d] = iso.split('-');
     return `${d}/${m}/${y}`;
+  }
+  fmtTime(iso: string): string {
+    return iso.slice(11, 16) || '—';
   }
 }

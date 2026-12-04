@@ -43,6 +43,11 @@ tr.strong td { font-weight: 600; border-top: 1px solid var(--border, #334155); }
 td.indent { padding-left: 22px; color: var(--muted, #94a3b8); }
 .table-wrap { max-height: 520px; overflow: auto; }
 .table-wrap thead th { position: sticky; top: 0; background: var(--panel, #1e293b); }
+.expand-cell { width: 34px; padding-right: 0; }
+.expand-toggle { width: 26px; padding: 2px; line-height: 1; }
+.movements-row > td { background: var(--bg, #0f172a); }
+.movement-table { margin-top: 8px; font-size: .82rem; }
+.table-wrap .movement-table th { position: static; background: var(--panel, #1e293b); }
 
 .warnings { color: #fbbf24; padding-left: 18px; }
 .footer { margin-top: 24px; font-size: .8rem; }

@@ -29,14 +29,23 @@ def test_daily_capital_math(fake_price_service):
     assert d2.cash == pytest.approx(949.0)
     assert d2.holdings_value == pytest.approx(50.0)
     assert d2.total == pytest.approx(999.0)
+    movements = d2.as_dict()["movements"]
+    assert [movement["kind"] for movement in movements] == ["position_open", "commission"]
+    assert movements[0]["timestamp"] == "2024-01-02T10:30:00"
+    assert movements[0]["ticker"] == "SAN"
+    assert movements[0]["amount"] == pytest.approx(-50.0)
+    assert movements[0]["volume"] == pytest.approx(10.0)
+    assert movements[0]["price"] == pytest.approx(5.0)
     # 1/3 y 1/4 sin cambios (SAN=5)
     assert days[date(2024, 1, 3)].total == pytest.approx(999.0)
+    assert days[date(2024, 1, 3)].as_dict()["movements"] == []
     assert days[date(2024, 1, 4)].total == pytest.approx(999.0)
     # 1/5: venta +60 -1; holdings 0; efectivo 1008
     d5 = days[date(2024, 1, 5)]
     assert d5.cash == pytest.approx(1008.0)
     assert d5.holdings_value == pytest.approx(0.0)
     assert d5.total == pytest.approx(1008.0)
+    assert d5.as_dict()["movements"][0]["kind"] == "position_close"
     # fin de semana: sin eventos, capital constante
     assert days[date(2024, 1, 6)].total == pytest.approx(1008.0)
     assert days[date(2024, 1, 7)].total == pytest.approx(1008.0)
@@ -94,6 +103,10 @@ def test_fx_conversion_to_account_currency():
     d = res.days[-1]
     # 1 acción * 100 USD * 0.5 (USD->EUR) = 50 EUR
     assert d.holdings_value == pytest.approx(50.0)
+    position_movement = res.days[0].as_dict()["movements"][1]
+    assert position_movement["kind"] == "position_open"
+    assert position_movement["amount"] is None
+    assert position_movement["price_currency"] == "USD"
 
 
 def test_start_end_validation(fake_price_service):

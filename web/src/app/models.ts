@@ -8,6 +8,21 @@ export interface PositionSnapshot {
   price_missing: boolean;
 }
 
+export interface DayMovement {
+  timestamp: string;
+  kind: string;
+  description: string;
+  amount: number | null;
+  currency: string;
+  ticker: string | null;
+  volume: number | null;
+  price: number | null;
+  price_currency: string | null;
+  comment: string;
+  operation_id: string;
+  account: string | null;
+}
+
 export interface DayCapital {
   date: string;
   cash: number;
@@ -25,6 +40,7 @@ export interface DayCapital {
   interest: number;
   taxes: number;
   positions?: PositionSnapshot[];
+  movements?: DayMovement[];
 }
 
 export interface CapitalSummary {

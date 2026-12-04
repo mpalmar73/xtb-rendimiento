@@ -21,14 +21,15 @@ y festivos (capital constante salvo movimientos de efectivo).
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any
 
 from .prices import PriceService
-from .xtb import OperationKind, XTBExport, build_holding_events
+from .xtb import CashOperation, OperationKind, Position, XTBExport, build_holding_events
 
 __all__ = [
     "DayCapital",
+    "DailyMovement",
     "PositionSnapshot",
     "CapitalSummary",
     "CapitalResult",
@@ -45,6 +46,38 @@ class PositionSnapshot:
     currency: str
     value: float  # en moneda de cuenta
     price_missing: bool = False
+
+
+@dataclass
+class DailyMovement:
+    timestamp: datetime
+    kind: str
+    description: str
+    amount: float | None
+    currency: str
+    ticker: str | None = None
+    volume: float | None = None
+    price: float | None = None
+    price_currency: str | None = None
+    comment: str = ""
+    operation_id: str = ""
+    account: str | None = None
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "timestamp": self.timestamp.isoformat(timespec="seconds"),
+            "kind": self.kind,
+            "description": self.description,
+            "amount": None if self.amount is None else round(self.amount, 2),
+            "currency": self.currency,
+            "ticker": self.ticker,
+            "volume": None if self.volume is None else round(self.volume, 8),
+            "price": None if self.price is None else round(self.price, 6),
+            "price_currency": self.price_currency,
+            "comment": self.comment,
+            "operation_id": self.operation_id,
+            "account": self.account,
+        }
 
 
 @dataclass
@@ -66,6 +99,7 @@ class DayCapital:
     dividends: float = 0.0
     interest: float = 0.0
     taxes: float = 0.0
+    movements: list[DailyMovement] = field(default_factory=list)
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -85,6 +119,7 @@ class DayCapital:
             "interest": round(self.interest, 2),
             "taxes": round(self.taxes, 2),
             "positions": [p.__dict__ for p in self.positions],
+            "movements": [m.as_dict() for m in self.movements],
         }
 
 
@@ -240,6 +275,10 @@ def compute_capital(
         # Avisos de precios faltantes en días con posición abierta
         _check_missing_prices(ticker, price_series, events_by_ticker[ticker], days, warnings)
 
+    movements_by_day = _build_day_movements(
+        export, cash_ops, account_currency, price_data, start, end,
+    )
+
     # --- Recorrido día a día ------------------------------------------- #
     cash = 0.0
     # Aplicar efectivo anterior a `start`
@@ -312,6 +351,7 @@ def compute_capital(
         day_results.append(DayCapital(
             day=d, cash=cash, holdings_value=holdings_value, total=total,
             day_change=day_change, day_change_pct=day_change_pct, positions=positions,
+            movements=movements_by_day.get(d, []),
             **flows,
         ))
         prev_total = total
@@ -359,6 +399,89 @@ def _day_flows(ops) -> dict[str, float]:
         "interest": round(interest, 2),
         "taxes": round(taxes, 2),
     }
+
+
+def _build_day_movements(
+    export: XTBExport,
+    cash_ops: list[CashOperation],
+    currency: str,
+    price_data: dict[str, dict[str, Any]],
+    start: date,
+    end: date,
+) -> dict[date, list[DailyMovement]]:
+    movements: dict[date, list[DailyMovement]] = {}
+    matched_cash_ops: set[int] = set()
+    position_events: list[tuple[Position, datetime, bool, str]] = []
+
+    for pos in export.closed_positions:
+        open_kind = OperationKind.STOCK_PURCHASE if pos.direction == "BUY" else OperationKind.STOCK_SELL
+        position_events.append((pos, pos.open_time, True, open_kind))
+        if pos.close_time is not None:
+            close_kind = OperationKind.STOCK_SELL if pos.direction == "BUY" else OperationKind.STOCK_PURCHASE
+            position_events.append((pos, pos.close_time, False, close_kind))
+    for pos in export.open_positions:
+        open_kind = OperationKind.STOCK_PURCHASE if pos.direction == "BUY" else OperationKind.STOCK_SELL
+        position_events.append((pos, pos.open_time, True, open_kind))
+
+    for pos, timestamp, is_open, cash_kind in position_events:
+        if not start <= timestamp.date() <= end:
+            continue
+        candidates = [
+            (i, op) for i, op in enumerate(cash_ops)
+            if i not in matched_cash_ops
+            and op.date == timestamp.date()
+            and op.ticker == pos.ticker
+            and op.kind == cash_kind
+        ]
+        matched = min(
+            candidates,
+            key=lambda item: abs((item[1].timestamp - timestamp).total_seconds()),
+            default=None,
+        )
+        if matched is not None:
+            matched_cash_ops.add(matched[0])
+        cash_op = matched[1] if matched is not None else None
+        price = pos.open_price if is_open else pos.close_price
+        if price is None and cash_op is not None:
+            price = cash_op.price
+        price_currency = price_data.get(pos.ticker, {}).get("currency", currency)
+        direction = "compra" if cash_kind == OperationKind.STOCK_PURCHASE else "venta"
+        description = f"{'Apertura' if is_open else 'Cierre'} ({direction})"
+        movement = DailyMovement(
+            timestamp=timestamp,
+            kind="position_open" if is_open else "position_close",
+            description=description,
+            amount=cash_op.amount if cash_op is not None else None,
+            currency=currency,
+            ticker=pos.ticker,
+            volume=pos.volume,
+            price=price,
+            price_currency=price_currency,
+            comment=cash_op.comment if cash_op is not None else "",
+            operation_id=(cash_op.op_id if cash_op is not None and cash_op.op_id else pos.position_id),
+        )
+        movements.setdefault(timestamp.date(), []).append(movement)
+
+    for i, op in enumerate(cash_ops):
+        if i in matched_cash_ops or not start <= op.date <= end:
+            continue
+        movements.setdefault(op.date, []).append(DailyMovement(
+            timestamp=op.timestamp,
+            kind=op.kind,
+            description=op.raw_type or op.kind,
+            amount=op.amount,
+            currency=currency,
+            ticker=op.ticker,
+            volume=op.volume,
+            price=op.price,
+            price_currency=price_data.get(op.ticker, {}).get("currency", currency),
+            comment=op.comment,
+            operation_id=op.op_id,
+        ))
+
+    for day_movements in movements.values():
+        day_movements.sort(key=lambda movement: movement.timestamp)
+    return movements
 
 
 def _day_range(start: date, end: date) -> list[date]:

@@ -189,12 +189,20 @@
       <div class="table-wrap" #movementScroll>
         <table>
           <thead><tr>
-            <th>Fecha</th><th class="num">Efectivo</th><th class="num">Valor activos</th>
+            <th></th><th>Fecha</th><th class="num">Efectivo</th><th class="num">Valor activos</th>
             <th class="num">Capital total</th><th class="num">Δ día</th><th class="num">Δ %</th><th class="num">Inflow</th>
           </tr></thead>
           <tbody>
             @for (day of filteredDaysDesc(); track day.date) {
               <tr [attr.data-date]="day.date">
+                <td class="expand-cell">
+                  <button type="button" class="expand-toggle"
+                          [attr.aria-expanded]="expandedMovementDay() === day.date"
+                          [attr.aria-label]="(expandedMovementDay() === day.date ? 'Ocultar' : 'Mostrar') + ' movimientos del ' + fmtDate(day.date)"
+                          (click)="toggleMovements(day.date)">
+                    {{ expandedMovementDay() === day.date ? '−' : '+' }}
+                  </button>
+                </td>
                 <td>{{ fmtDate(day.date) }}</td>
                 <td class="num">{{ fmtMoney(day.cash) }}</td>
                 <td class="num">{{ fmtMoney(day.holdings_value) }}</td>
@@ -203,6 +211,37 @@
                 <td class="num" [class.pos]="(day.day_change_pct ?? 0) >= 0" [class.neg]="(day.day_change_pct ?? 0) < 0">{{ fmtPct(day.day_change_pct) }}</td>
                 <td class="num muted">{{ fmtMoney(day.net_inflow) }}</td>
               </tr>
+              @if (expandedMovementDay() === day.date) {
+                <tr class="movements-row">
+                  <td colspan="8">
+                    <strong>Movimientos del {{ fmtDate(day.date) }}</strong>
+                    @if (day.movements?.length) {
+                      <table class="movement-table">
+                        <thead><tr>
+                          <th>Hora</th><th>Movimiento</th><th>Activo</th><th class="num">Importe</th>
+                          <th class="num">Volumen</th><th class="num">Precio</th><th>Cuenta</th><th>Comentario</th>
+                        </tr></thead>
+                        <tbody>
+                          @for (movement of day.movements; track $index) {
+                            <tr>
+                              <td>{{ fmtTime(movement.timestamp) }}</td>
+                              <td>{{ movement.description || movement.kind }}</td>
+                              <td>{{ movement.ticker || '—' }}</td>
+                              <td class="num">{{ fmtMovementMoney(movement.amount, movement.currency) }}</td>
+                              <td class="num">{{ movement.volume === null ? '—' : fmtNum(movement.volume, 4) }}</td>
+                              <td class="num">{{ fmtMovementMoney(movement.price, movement.price_currency) }}</td>
+                              <td>{{ movement.account || '—' }}</td>
+                              <td>{{ movement.comment || '—' }}</td>
+                            </tr>
+                          }
+                        </tbody>
+                      </table>
+                    } @else {
+                      <p class="muted">No hay movimientos registrados para este día.</p>
+                    }
+                  </td>
+                </tr>
+              }
             }
           </tbody>
         </table>
