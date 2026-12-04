@@ -1,4 +1,4 @@
-import { Component, computed, input } from '@angular/core';
+import { Component, computed, input, signal } from '@angular/core';
 import { DayCapital } from './models';
 
 /** Gráfico SVG reactivo de evolución de capital (sin librerías externas). */
@@ -9,27 +9,48 @@ import { DayCapital } from './models';
     @if (days().length === 0) {
       <p class="muted">Sin datos para graficar.</p>
     } @else {
-      <svg [attr.viewBox]="'0 0 ' + width + ' ' + height" class="chart" role="img"
-           [attr.aria-label]="mode() === 'profit' ? 'Beneficio acumulado sin aportaciones ni retiradas' : 'Evolución diaria del capital'">
-        <rect [attr.x]="padL" [attr.y]="padT" [attr.width]="w" [attr.height]="h" class="plot-bg" />
-        @for (g of grid(); track g.y) {
-          <line [attr.x1]="padL" [attr.y1]="g.y" [attr.x2]="padL + w" [attr.y2]="g.y" class="grid" />
-          <text [attr.x]="padL - 8" [attr.y]="g.y + 4" class="axis-label" text-anchor="end">{{ g.label }}</text>
+      <div class="chart-wrap" (pointermove)="onPointerMove($event)" (pointerleave)="clearHover()">
+        <svg [attr.viewBox]="'0 0 ' + width + ' ' + height" class="chart" role="img"
+             [attr.aria-label]="mode() === 'profit' ? 'Beneficio acumulado sin aportaciones ni retiradas' : 'Evolución diaria del capital'">
+          <rect [attr.x]="padL" [attr.y]="padT" [attr.width]="w" [attr.height]="h" class="plot-bg" />
+          @for (g of grid(); track g.y) {
+            <line [attr.x1]="padL" [attr.y1]="g.y" [attr.x2]="padL + w" [attr.y2]="g.y" class="grid" />
+            <text [attr.x]="padL - 8" [attr.y]="g.y + 4" class="axis-label" text-anchor="end">{{ g.label }}</text>
+          }
+          <line [attr.x1]="padL" [attr.y1]="y(baseline())" [attr.x2]="padL + w" [attr.y2]="y(baseline())"
+                class="baseline" />
+          @if (mode() === 'capital') {
+            <polyline [attr.points]="cashPoints()" class="line-cash" fill="none" />
+          }
+          <polyline [attr.points]="mainPoints()" [class.line-total]="mode() === 'capital'"
+                    [class.line-profit]="mode() === 'profit'" fill="none" />
+          <circle [attr.cx]="lastPoint().x" [attr.cy]="lastPoint().y" r="3.5"
+                  [class.dot-total]="mode() === 'capital'" [class.dot-profit]="mode() === 'profit'" />
+          @if (hoveredPoint(); as point) {
+            <line [attr.x1]="point.x" [attr.y1]="padT" [attr.x2]="point.x" [attr.y2]="padT + h" class="hover-line" />
+            <circle [attr.cx]="point.x" [attr.cy]="point.mainY" r="5"
+                    [class.dot-total]="mode() === 'capital'" [class.dot-profit]="mode() === 'profit'" />
+            @if (mode() === 'capital') {
+              <circle [attr.cx]="point.x" [attr.cy]="point.cashY" r="4" class="dot-cash" />
+            }
+          }
+          @for (xl of xLabels(); track xl.x) {
+            <text [attr.x]="xl.x" [attr.y]="padT + h + 22" class="axis-label" [attr.text-anchor]="xl.anchor">{{ xl.label }}</text>
+          }
+        </svg>
+        @if (hoveredPoint(); as point) {
+          <div class="chart-tooltip" role="status" [style.left.px]="tooltipLeft()">
+            <strong>{{ fmtDate(point.day.date) }}</strong>
+            @if (mode() === 'capital') {
+              <div><span class="tooltip-key key-total"></span>Capital total <b>{{ fmtMoney(point.day.total) }}</b></div>
+              <div><span class="tooltip-key key-cash"></span>Efectivo <b>{{ fmtMoney(point.day.cash) }}</b></div>
+              <div><span class="tooltip-key key-base"></span>Capital inicial <b>{{ fmtMoney(days()[0].total) }}</b></div>
+            } @else {
+              <div><span class="tooltip-key key-profit"></span>Beneficio acumulado <b>{{ fmtMoney(point.value) }}</b></div>
+            }
+          </div>
         }
-        <line [attr.x1]="padL" [attr.y1]="y(baseline())" [attr.x2]="padL + w" [attr.y2]="y(baseline())"
-              class="baseline" />
-        @if (mode() === 'capital') {
-          <polyline [attr.points]="cashPoints()" class="line-cash" fill="none" />
-        }
-        <polyline [attr.points]="mainPoints()" [class.line-total]="mode() === 'capital'"
-                  [class.line-profit]="mode() === 'profit'" fill="none" />
-        <!-- marcador en último punto -->
-        <circle [attr.cx]="lastPoint().x" [attr.cy]="lastPoint().y" r="3.5"
-                [class.dot-total]="mode() === 'capital'" [class.dot-profit]="mode() === 'profit'" />
-        @for (xl of xLabels(); track xl.x) {
-          <text [attr.x]="xl.x" [attr.y]="padT + h + 22" class="axis-label" [attr.text-anchor]="xl.anchor">{{ xl.label }}</text>
-        }
-      </svg>
+      </div>
       @if (mode() === 'capital') {
         <div class="legend">
           <span class="key key-total"></span> Capital total
@@ -42,15 +63,18 @@ import { DayCapital } from './models';
     }
   `,
   styles: [`
+    .chart-wrap { position: relative; }
     .chart { width: 100%; height: auto; }
     .plot-bg { fill: transparent; }
     .grid { stroke: var(--grid, #334155); stroke-width: 1; }
     .baseline { stroke: var(--muted, #94a3b8); stroke-width: 1; stroke-dasharray: 4 4; }
+    .hover-line { stroke: var(--muted, #94a3b8); stroke-width: 1; stroke-dasharray: 3 3; pointer-events: none; }
     .axis-label { fill: var(--muted, #94a3b8); font-size: 11px; }
     .line-total { stroke: var(--accent, #38bdf8); stroke-width: 2; }
     .line-cash { stroke: var(--cash, #a78bfa); stroke-width: 1.5; stroke-dasharray: 3 3; }
     .line-profit { stroke: var(--pos, #22c55e); stroke-width: 2; }
     .dot-total { fill: var(--accent, #38bdf8); }
+    .dot-cash { fill: var(--cash, #a78bfa); }
     .dot-profit { fill: var(--pos, #22c55e); }
     .legend { color: var(--muted, #94a3b8); font-size: .85rem; margin-top: 8px; display: flex; gap: 18px; flex-wrap: wrap; }
     .key { display: inline-block; width: 14px; height: 3px; margin-right: 6px; vertical-align: middle; }
@@ -58,6 +82,16 @@ import { DayCapital } from './models';
     .key-cash { background: var(--cash, #a78bfa); }
     .key-base { background: var(--muted, #94a3b8); }
     .key-profit { background: var(--pos, #22c55e); }
+    .chart-tooltip {
+      position: absolute; top: 12px; z-index: 1; width: min(240px, calc(100% - 16px));
+      box-sizing: border-box; padding: 9px 11px; border: 1px solid var(--border, #334155);
+      border-radius: 8px; background: var(--panel, #1e293b); color: var(--text, #e2e8f0);
+      box-shadow: 0 4px 14px #0005; font-size: .78rem; pointer-events: none;
+    }
+    .chart-tooltip strong { display: block; margin-bottom: 5px; }
+    .chart-tooltip div { display: flex; align-items: center; gap: 5px; margin-top: 3px; }
+    .chart-tooltip b { margin-left: auto; white-space: nowrap; font-variant-numeric: tabular-nums; }
+    .tooltip-key { flex: 0 0 10px; height: 3px; }
     .muted { color: var(--muted, #94a3b8); }
   `],
 })
@@ -65,6 +99,8 @@ export class CapitalChartComponent {
   readonly days = input<DayCapital[]>([]);
   readonly currency = input<string>('EUR');
   readonly mode = input<'capital' | 'profit'>('capital');
+  readonly hoveredIndex = signal<number | null>(null);
+  readonly tooltipLeft = signal(8);
 
   readonly width = 1000;
   readonly height = 380;
@@ -124,6 +160,20 @@ export class CapitalChartComponent {
     return { x: this.x(Math.max(0, n - 1)), y: this.y(v) };
   });
 
+  readonly hoveredPoint = computed(() => {
+    const index = this.hoveredIndex();
+    const day = index === null ? undefined : this.days()[index];
+    if (index === null || !day) return null;
+    const value = this.mode() === 'profit' ? this.profits()[index] : day.total;
+    return {
+      day,
+      value,
+      x: this.x(index),
+      mainY: this.y(value),
+      cashY: this.y(day.cash),
+    };
+  });
+
   readonly grid = computed(() => {
     const { min, max } = this.bounds();
     const n = 4;
@@ -151,8 +201,36 @@ export class CapitalChartComponent {
     return s;
   }
 
+  private fmtMoney(v: number): string {
+    return `${this.fmt(v, 2)} ${this.currency()}`;
+  }
+
   private fmtDate(iso: string): string {
     const [y, m, d] = iso.split('-');
     return `${d}/${m}/${y}`;
+  }
+
+  onPointerMove(event: PointerEvent): void {
+    const container = event.currentTarget as HTMLElement;
+    const svg = container.querySelector('svg.chart');
+    if (!svg) return;
+    const rect = svg.getBoundingClientRect();
+    const x = ((event.clientX - rect.left) / rect.width) * this.width;
+    const y = ((event.clientY - rect.top) / rect.height) * this.height;
+    if (x < this.padL || x > this.padL + this.w || y < this.padT || y > this.padT + this.h) {
+      this.clearHover();
+      return;
+    }
+
+    const count = this.days().length;
+    const index = count === 1 ? 0 : Math.round(((x - this.padL) / this.w) * (count - 1));
+    this.hoveredIndex.set(index);
+    const containerRect = container.getBoundingClientRect();
+    const cursorX = event.clientX - containerRect.left;
+    this.tooltipLeft.set(Math.max(8, Math.min(cursorX - 120, containerRect.width - 248)));
+  }
+
+  clearHover(): void {
+    this.hoveredIndex.set(null);
   }
 }
