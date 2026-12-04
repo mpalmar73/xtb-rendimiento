@@ -19,6 +19,7 @@ dist/
 # Tus exportaciones de XTB y precios no deben versionarse.
 /data/
 /output/
+/xtb/
 /*.xlsx
 /*.xls
 /*.xlsm

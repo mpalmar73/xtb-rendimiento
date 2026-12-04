@@ -146,13 +146,22 @@ def compute_capital(
     event_dates = [o.date for o in cash_ops] + [e.date for e in holding_events]
     today = date.today()
 
-    data_start = min(event_dates) if event_dates else today
-    data_end = max(event_dates) if event_dates else today
+    if event_dates:
+        data_start = min(event_dates)
+        data_end = max(event_dates)
+    else:
+        # Exportación vacía (p.ej. subcuenta sin operaciones)
+        data_start = start or today
+        data_end = end or data_start
 
     start = start or data_start
     end = end or data_end
     if end < start:
-        raise ValueError(f"La fecha final ({end}) es anterior a la inicial ({start}).")
+        if not event_dates:
+            # Sin eventos, un único día basta
+            end = start
+        else:
+            raise ValueError(f"La fecha final ({end}) es anterior a la inicial ({start}).")
 
     days = _day_range(start, end)
 

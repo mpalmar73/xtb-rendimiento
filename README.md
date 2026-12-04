@@ -194,6 +194,16 @@ python -m pytest
 
 - **Convención fin de día**: una operación del día *d* cuenta ya en *d*; la
   posición se valora al cierre de *d*. Consistente entre efectivo y activos.
+- **Varias cuentas**: el informe es **por cuenta**. Si tienes varias cuentas
+  (p.ej. EUR + USD) y haces `Transfer` de dinero entre ellas, ejecútalo una
+  vez por cuenta con su `--currency`. En una sola cuenta, un `Transfer` hacia
+  otra reduce su capital (y puede causar un bajón puntual y caída máxima
+  alta); el efectivo del otro lado está en el informe de la otra cuenta.
+- **XTB**: lee `Instrument` (nombre) + `Ticker` (símbolo, p.ej. `SAN1.ES`,
+  `AIR.FR`, `ASML.NL`), 4 filas de título, fila `Total`, `Transfer`,
+  `Tax IFTT`, `Withholding tax`, `Free funds interest[ tax]`… Resuelve a
+  símbolos Yahoo (`.ES`→`.MC`, `SAN1.ES`→`SAN.MC`, `ASML.NL`→`ASML.AS`, …).
+  Comisión dentro de `Amount` y en `Commission`.
 - **Splits**: se usa precio `close` (no `adjclose`, que también ajusta
   dividendos que ya contamos como efectivo). Los splits no se ajustan
   automáticamente; si un activo tuvo splits, revisa esa serie.

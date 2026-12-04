@@ -169,7 +169,10 @@ OPEN_SHEET_ALIASES = [
 
 # Columnas de Operaciones de efectivo
 CASH_TYPE_ALIASES = ["type", "tipo", "operation", "operacion", "kind", "categoria", "category", "movimiento"]
-CASH_TICKER_ALIASES = ["ticker", "symbol", "simbolo", "symbolname", "instrumento", "instrument", "activo", "asset"]
+# NOTA: NO incluir "instrument"/"instrumento" aquí. XTB tiene columna
+# `Instrument` (nombre del activo, p.ej. "Airbus") SEPARADA de `Ticker`
+# (símbolo, p.ej. "AIR.FR"). El ticker correcto está en `Ticker`/`Symbol`.
+CASH_TICKER_ALIASES = ["ticker", "symbol", "simbolo", "symbolname", "activo", "asset"]
 CASH_TIME_ALIASES = [
     "time", "fecha", "hora", "timestamp", "date", "fecha y hora", "fecha hora",
     "fecha operacion", "fecha de operacion", "fecha y hora operacion",
@@ -186,7 +189,7 @@ CASH_VOLUME_ALIASES = ["volume", "volumen", "qty", "quantity", "units", "titulos
 CASH_PRICE_ALIASES = ["price", "precio", "rate", "tipo de cambio", "open price", "precio apertura", "precio unitario"]
 
 # Columnas de posiciones
-POS_TICKER_ALIASES = ["ticker", "symbol", "simbolo", "symbolname", "instrumento", "instrument", "activo", "asset"]
+POS_TICKER_ALIASES = ["ticker", "symbol", "simbolo", "symbolname", "activo", "asset"]
 POS_TYPE_ALIASES = ["type", "tipo", "direction", "direccion", "side", "posicion type", "order type", "buy sell", "compra venta"]
 POS_VOLUME_ALIASES = ["volume", "volumen", "qty", "quantity", "cantidad", "units", "titulos", "num titulos", "numero de titulos", "size", "shares", "acciones", "nominal", "lots"]
 POS_ID_ALIASES = ["position", "posicion", "position id", "id", "identificador"]
