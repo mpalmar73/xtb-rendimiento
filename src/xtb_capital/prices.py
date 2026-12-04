@@ -403,30 +403,76 @@ def symbol_candidates(ticker: str, provider_name: str, symbol_map: dict[str, Sym
         return [mapped.symbol]
 
     base = ticker.strip()
-    # XTB a veces usa guiones/puntos distintos que el proveedor
-    variants = [base, base.replace(".", "-"), base.replace("-", "."), base.replace(" ", "")]
     seen: set[str] = set()
     ordered: list[str] = []
-    for v in variants:
-        if v and v not in seen:
-            seen.add(v)
-            ordered.append(v)
 
-    # Si ya tiene sufijo de bolsa (contiene '.'), no añadimos más.
-    has_suffix = "." in base and len(base.split(".")[-1]) <= 4
-    if has_suffix:
-        return ordered
+    def add(sym: str | None) -> None:
+        if sym and sym not in seen:
+            seen.add(sym)
+            ordered.append(sym)
 
-    suffixes = STOOQ_SUFFIXES if provider_name == "stooq" else YAHOO_SUFFIXES
-    for v in list(ordered):
-        for suf in suffixes:
-            if not suf:
-                continue
-            cand = v + suf
-            if cand not in seen:
-                seen.add(cand)
-                ordered.append(cand)
+    def variants_of(name: str) -> list[str]:
+        # XTB a veces usa guiones/puntos distintos que el proveedor
+        out = [name, name.replace(".", "-"), name.replace("-", "."), name.replace(" ", "")]
+        return [v for v in out if v]
+
+    # Ticker tal cual (con su sufijo XTB si lo tiene)
+    for v in variants_of(base):
+        add(v)
+
+    # XTB usa sufijos de bolsa propios (.ES, .NL, .FR, .DE, .PT, .IT...).
+    # Lo separamos para probar equivalencias del proveedor.
+    stem = base
+    xtb_suffix: str | None = None
+    if "." in base:
+        stem, suf = base.rsplit(".", 1)
+        if len(suf) <= 4 and suf.isalpha():
+            xtb_suffix = suf.upper()
+    # XTB a veces añade un '1' al ticker (SAN1.ES -> SAN, IBE1.ES -> IBE)
+    stem_variants = [stem]
+    if stem.endswith("1") and len(stem) > 1 and stem[:-1].isalpha():
+        stem_variants.append(stem[:-1])
+
+    is_yahoo = provider_name != "stooq"
+
+    if is_yahoo:
+        # Sufijo XTB -> sufijo Yahoo
+        if xtb_suffix is not None:
+            mapped = _XTB_TO_YAHOO_SUFFIX.get("." + xtb_suffix)
+            for sv in stem_variants:
+                if mapped is not None:
+                    add(sv if mapped == "" else sv + mapped)
+                add(sv)  # también el ticker sin sufijo
+        # Añadir todos los sufijos Yahoo al stem
+        for sv in stem_variants:
+            for ysuf in YAHOO_SUFFIXES:
+                if ysuf:
+                    add(sv + ysuf)
+            add(sv)
+    else:
+        # Stooq
+        for sv in stem_variants:
+            for ssuf in STOOQ_SUFFIXES:
+                add(sv + ssuf)
+            add(sv)
     return ordered
+
+
+# XTB -> Yahoo: equivalencias de sufijo de bolsa.
+_XTB_TO_YAHOO_SUFFIX = {
+    ".ES": ".MC", ".MAD": ".MC", ".SPAIN": ".MC",
+    ".NL": ".AS", ".AMS": ".AS", ".NETH": ".AS",
+    ".FR": ".PA", ".EPA": ".PA", ".PAR": ".PA",
+    ".DE": ".DE", ".XETRA": ".DE", ".XETR": ".DE", ".FRA": ".F", ".ETR": ".DE",
+    ".PT": ".LS", ".LIS": ".LS",
+    ".IT": ".MI", ".MIL": ".MI", ".BIT": ".MI",
+    ".UK": ".L", ".LSE": ".L", ".GB": ".L", ".LON": ".L",
+    ".US": "", ".NYSE": "", ".NASDAQ": "", ".ARCA": "",
+    ".CH": ".SW", ".SWX": ".SW", ".SWI": ".SW",
+    ".SE": ".ST", ".STO": ".ST", ".NO": ".OL", ".DK": ".CO", ".FI": ".HE",
+    ".BE": ".BR", ".AU": ".AX", ".CA": ".TO", ".PL": ".WA", ".WA": ".WA",
+    ".BR": ".SA", ".MX": ".MX", ".HK": ".HK",
+}
 
 
 def _url_quote(symbol: str) -> str:
