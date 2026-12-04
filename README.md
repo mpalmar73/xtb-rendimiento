@@ -194,11 +194,15 @@ python -m pytest
 
 - **Convención fin de día**: una operación del día *d* cuenta ya en *d*; la
   posición se valora al cierre de *d*. Consistente entre efectivo y activos.
-- **Varias cuentas**: el informe es **por cuenta**. Si tienes varias cuentas
-  (p.ej. EUR + USD) y haces `Transfer` de dinero entre ellas, ejecútalo una
-  vez por cuenta con su `--currency`. En una sola cuenta, un `Transfer` hacia
-  otra reduce su capital (y puede causar un bajón puntual y caída máxima
-  alta); el efectivo del otro lado está en el informe de la otra cuenta.
+- **Varias cuentas**: por defecto el informe es **por cuenta**. Si tienes
+  varias (p.ej. EUR + USD) y haces `Transfer` entre ellas, en una sola
+  cuenta verás bajones puntuales. **Modo combinado** suma todas en una
+  moneda y cancela los traspasos internos:
+  ```powershell
+  xtb-capital cuenta_EUR.xlsx cuenta_USD.xlsx -o output\total.html --combined-currency EUR
+  ```
+  La moneda de cada cuenta se infiere del nombre (`EUR_...`, `USD_...`) o
+  `--currency`; se convierte día a día a la moneda combinada con FX.
 - **XTB**: lee `Instrument` (nombre) + `Ticker` (símbolo, p.ej. `SAN1.ES`,
   `AIR.FR`, `ASML.NL`), 4 filas de título, fila `Total`, `Transfer`,
   `Tax IFTT`, `Withholding tax`, `Free funds interest[ tax]`… Resuelve a

@@ -27,7 +27,9 @@ def build_arg_parser() -> argparse.ArgumentParser:
             "diarios se obtienen automáticamente."
         ),
     )
-    p.add_argument("input", help="Ruta al Excel exportado por XTB (.xlsx)")
+    p.add_argument("input", nargs="+", help="Ruta(s) al Excel exportado por XTB (.xlsx). Varias = modo combinado.")
+    p.add_argument("--combined-currency", default=None, metavar="EUR",
+                   help="Modo combinado multi-cuenta: suma todas las cuentas en esta moneda (p.ej. EUR).")
     p.add_argument("-o", "--output", default="output/evolucion_capital.html",
                    help="Ruta del HTML de salida (por defecto output/evolucion_capital.html)")
     p.add_argument("--start", type=_parse_date_arg, default=None, metavar="AAAA-MM-DD",
@@ -75,27 +77,11 @@ def main(argv: list[str] | None = None) -> int:
         if not args.quiet:
             print(msg, file=sys.stderr)
 
-    input_path = Path(args.input)
-    if not input_path.exists():
-        print(f"Error: no se encuentra el archivo {input_path}", file=sys.stderr)
-        return 2
-
-    # --- Cargar exportación XTB --------------------------------------- #
-    log(f"Leyendo {input_path} ...")
-    try:
-        export = load_xtb(input_path)
-    except (RuntimeError, FileNotFoundError) as exc:
-        print(f"Error leyendo XTB: {exc}", file=sys.stderr)
-        return 1
-
-    log(
-        f"  hoja efectivo: {export.cash_sheet!r} ({len(export.cash_operations)} ops) | "
-        f"cerradas: {export.closed_sheet!r} ({len(export.closed_positions)}) | "
-        f"abiertas: {export.open_sheet!r} ({len(export.open_positions)})"
-    )
-    if export.warnings:
-        for w in export.warnings:
-            log(f"  aviso: {w}")
+    input_paths = [Path(p) for p in args.input]
+    for ip in input_paths:
+        if not ip.exists():
+            print(f"Error: no se encuentra el archivo {ip}", file=sys.stderr)
+            return 2
 
     # --- Proveedor de precios ----------------------------------------- #
     provider_name = args.provider
@@ -111,34 +97,72 @@ def main(argv: list[str] | None = None) -> int:
 
     symbol_map_path = Path(args.symbol_map) if args.symbol_map else None
     symbol_map = load_symbol_map(symbol_map_path) if symbol_map_path and symbol_map_path.exists() else {}
+    cache_dir = None if args.no_cache else args.cache_dir
 
-    price_service = PriceService(
-        provider=provider,
-        account_currency=args.currency,
-        cache_dir=None if args.no_cache else args.cache_dir,
-        symbol_map=symbol_map,
-        use_cache=not args.no_cache,
-    )
+    def make_price_service(account_currency: str) -> PriceService:
+        return PriceService(
+            provider=provider,
+            account_currency=account_currency,
+            cache_dir=cache_dir,
+            symbol_map=symbol_map,
+            use_cache=not args.no_cache,
+        )
+
+    combined_mode = bool(args.combined_currency) or len(input_paths) > 1
 
     # --- Calcular ----------------------------------------------------- #
     log("Calculando evolución diaria y descargando precios de cierre ...")
     try:
-        result = compute_capital(
-            export,
-            price_service,
-            account_currency=args.currency,
-            start=args.start,
-            end=args.end,
-        )
+        if combined_mode:
+            from .combined import compute_combined_capital
+
+            combined_currency = (args.combined_currency or args.currency or "EUR").upper()
+            for ip in input_paths:
+                log(f"  + {ip} ...")
+            result = compute_combined_capital(
+                [str(p) for p in input_paths],
+                price_service_factory=make_price_service,
+                combined_currency=combined_currency,
+                default_account_currency=args.currency,
+                start=args.start,
+                end=args.end,
+            )
+        else:
+            # --- Cargar exportación XTB ------------------------------- #
+            input_path = input_paths[0]
+            log(f"Leyendo {input_path} ...")
+            try:
+                export = load_xtb(input_path)
+            except (RuntimeError, FileNotFoundError) as exc:
+                print(f"Error leyendo XTB: {exc}", file=sys.stderr)
+                return 1
+
+            log(
+                f"  hoja efectivo: {export.cash_sheet!r} ({len(export.cash_operations)} ops) | "
+                f"cerradas: {export.closed_sheet!r} ({len(export.closed_positions)}) | "
+                f"abiertas: {export.open_sheet!r} ({len(export.open_positions)})"
+            )
+            if export.warnings:
+                for w in export.warnings:
+                    log(f"  aviso: {w}")
+
+            result = compute_capital(
+                export,
+                make_price_service(args.currency),
+                account_currency=args.currency,
+                start=args.start,
+                end=args.end,
+            )
     except ValueError as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
 
     # --- Informe ------------------------------------------------------ #
+    source_label = ", ".join(str(p) for p in input_paths)
     html_out = render_html(
         result,
         title=args.title,
-        source_file=str(input_path),
+        source_file=source_label,
     )
     output_path = Path(args.output)
     output_path.parent.mkdir(parents=True, exist_ok=True)
