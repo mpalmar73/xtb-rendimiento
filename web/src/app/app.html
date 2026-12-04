@@ -121,6 +121,12 @@
       <app-capital-chart [days]="filtered()" [currency]="currency()"></app-capital-chart>
     </section>
 
+    <section class="panel">
+      <h2>Beneficio generado por las inversiones</h2>
+      <p class="muted">Beneficio acumulado desde el inicio del rango, descontando aportaciones, retiradas y traspasos.</p>
+      <app-capital-chart [days]="filtered()" [currency]="currency()" mode="profit"></app-capital-chart>
+    </section>
+
     <!-- Análisis P&L del rango -->
     <div class="two-col">
       <section class="panel">

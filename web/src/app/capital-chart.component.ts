@@ -10,27 +10,35 @@ import { DayCapital } from './models';
       <p class="muted">Sin datos para graficar.</p>
     } @else {
       <svg [attr.viewBox]="'0 0 ' + width + ' ' + height" class="chart" role="img"
-           aria-label="Evolución diaria del capital">
+           [attr.aria-label]="mode() === 'profit' ? 'Beneficio acumulado sin aportaciones ni retiradas' : 'Evolución diaria del capital'">
         <rect [attr.x]="padL" [attr.y]="padT" [attr.width]="w" [attr.height]="h" class="plot-bg" />
         @for (g of grid(); track g.y) {
           <line [attr.x1]="padL" [attr.y1]="g.y" [attr.x2]="padL + w" [attr.y2]="g.y" class="grid" />
           <text [attr.x]="padL - 8" [attr.y]="g.y + 4" class="axis-label" text-anchor="end">{{ g.label }}</text>
         }
-        <line [attr.x1]="padL" [attr.y1]="y(startTotal())" [attr.x2]="padL + w" [attr.y2]="y(startTotal())"
+        <line [attr.x1]="padL" [attr.y1]="y(baseline())" [attr.x2]="padL + w" [attr.y2]="y(baseline())"
               class="baseline" />
-        <polyline [attr.points]="cashPoints()" class="line-cash" fill="none" />
-        <polyline [attr.points]="totalPoints()" class="line-total" fill="none" />
+        @if (mode() === 'capital') {
+          <polyline [attr.points]="cashPoints()" class="line-cash" fill="none" />
+        }
+        <polyline [attr.points]="mainPoints()" [class.line-total]="mode() === 'capital'"
+                  [class.line-profit]="mode() === 'profit'" fill="none" />
         <!-- marcador en último punto -->
-        <circle [attr.cx]="lastPoint().x" [attr.cy]="lastPoint().y" r="3.5" class="dot-total" />
+        <circle [attr.cx]="lastPoint().x" [attr.cy]="lastPoint().y" r="3.5"
+                [class.dot-total]="mode() === 'capital'" [class.dot-profit]="mode() === 'profit'" />
         @for (xl of xLabels(); track xl.x) {
           <text [attr.x]="xl.x" [attr.y]="padT + h + 22" class="axis-label" [attr.text-anchor]="xl.anchor">{{ xl.label }}</text>
         }
       </svg>
-      <div class="legend">
-        <span class="key key-total"></span> Capital total
-        <span class="key key-cash"></span> Efectivo
-        <span class="key key-base"></span> Capital inicial
-      </div>
+      @if (mode() === 'capital') {
+        <div class="legend">
+          <span class="key key-total"></span> Capital total
+          <span class="key key-cash"></span> Efectivo
+          <span class="key key-base"></span> Capital inicial
+        </div>
+      } @else {
+        <div class="legend"><span class="key key-profit"></span> Beneficio acumulado</div>
+      }
     }
   `,
   styles: [`
@@ -41,18 +49,22 @@ import { DayCapital } from './models';
     .axis-label { fill: var(--muted, #94a3b8); font-size: 11px; }
     .line-total { stroke: var(--accent, #38bdf8); stroke-width: 2; }
     .line-cash { stroke: var(--cash, #a78bfa); stroke-width: 1.5; stroke-dasharray: 3 3; }
+    .line-profit { stroke: var(--pos, #22c55e); stroke-width: 2; }
     .dot-total { fill: var(--accent, #38bdf8); }
+    .dot-profit { fill: var(--pos, #22c55e); }
     .legend { color: var(--muted, #94a3b8); font-size: .85rem; margin-top: 8px; display: flex; gap: 18px; flex-wrap: wrap; }
     .key { display: inline-block; width: 14px; height: 3px; margin-right: 6px; vertical-align: middle; }
     .key-total { background: var(--accent, #38bdf8); }
     .key-cash { background: var(--cash, #a78bfa); }
     .key-base { background: var(--muted, #94a3b8); }
+    .key-profit { background: var(--pos, #22c55e); }
     .muted { color: var(--muted, #94a3b8); }
   `],
 })
 export class CapitalChartComponent {
   readonly days = input<DayCapital[]>([]);
   readonly currency = input<string>('EUR');
+  readonly mode = input<'capital' | 'profit'>('capital');
 
   readonly width = 1000;
   readonly height = 380;
@@ -65,9 +77,20 @@ export class CapitalChartComponent {
 
   private readonly totals = computed(() => this.days().map((d) => d.total));
   private readonly cashes = computed(() => this.days().map((d) => d.cash));
+  private readonly profits = computed(() => {
+    const days = this.days();
+    if (days.length === 0) return [];
+    let netInflow = 0;
+    return days.map((day, i) => {
+      if (i > 0) netInflow += day.net_inflow;
+      return day.total - days[0].total - netInflow;
+    });
+  });
 
   private readonly bounds = computed(() => {
-    const vals = [...this.totals(), ...this.cashes()];
+    const vals = this.mode() === 'profit'
+      ? [...this.profits(), 0]
+      : [...this.totals(), ...this.cashes()];
     if (vals.length === 0) return { min: 0, max: 1 };
     let min = Math.min(...vals);
     let max = Math.max(...vals);
@@ -76,7 +99,7 @@ export class CapitalChartComponent {
     return { min: min - span * 0.05, max: max + span * 0.05 };
   });
 
-  readonly startTotal = computed(() => this.totals()[0] ?? 0);
+  readonly baseline = computed(() => this.mode() === 'profit' ? 0 : this.totals()[0] ?? 0);
 
   y(v: number): number {
     const { min, max } = this.bounds();
@@ -88,12 +111,16 @@ export class CapitalChartComponent {
     return this.padL + (n > 1 ? (this.w * i) / (n - 1) : this.w / 2);
   }
 
-  readonly totalPoints = computed(() => this.totals().map((v, i) => `${this.x(i).toFixed(1)},${this.y(v).toFixed(1)}`).join(' '));
+  readonly mainPoints = computed(() => {
+    const values = this.mode() === 'profit' ? this.profits() : this.totals();
+    return values.map((v, i) => `${this.x(i).toFixed(1)},${this.y(v).toFixed(1)}`).join(' ');
+  });
   readonly cashPoints = computed(() => this.cashes().map((v, i) => `${this.x(i).toFixed(1)},${this.y(v).toFixed(1)}`).join(' '));
 
   readonly lastPoint = computed(() => {
-    const n = this.totals().length;
-    const v = this.totals()[n - 1] ?? 0;
+    const values = this.mode() === 'profit' ? this.profits() : this.totals();
+    const n = values.length;
+    const v = values[n - 1] ?? 0;
     return { x: this.x(Math.max(0, n - 1)), y: this.y(v) };
   });
 
