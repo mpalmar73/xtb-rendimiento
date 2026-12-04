@@ -282,7 +282,7 @@ def compute_capital(
         ))
         prev_total = total
 
-    summary = _build_summary(day_results, cash_ops, account_currency, start, end)
+    summary = _build_summary(day_results, cash_ops, account_currency, start, end, export.closed_positions)
     warnings = _dedupe(warnings)
 
     return CapitalResult(
@@ -359,7 +359,7 @@ def _check_missing_prices(ticker, price_series, events, days, warnings) -> None:
 
 
 def _build_summary(days: list[DayCapital], cash_ops, currency: str,
-                   start: date, end: date) -> CapitalSummary:
+                   start: date, end: date, closed_positions=None) -> CapitalSummary:
     totals = [d.total for d in days]
     capital_inicial = totals[0] if totals else 0.0
     capital_final = totals[-1] if totals else 0.0
@@ -388,14 +388,23 @@ def _build_summary(days: list[DayCapital], cash_ops, currency: str,
     net_inflows = total_deposits + total_withdrawals_raw
 
     total_commissions = sum_kind(period_ops, OperationKind.COMMISSION)
+    # XTB no siempre saca la comisión como operación de efectivo; también la
+    # registra en la columna `Commission` de las posiciones.
+    for pos in (closed_positions or []):
+        if pos.commission:
+            when = (pos.close_time or pos.open_time).date()
+            if start <= when <= end:
+                total_commissions += pos.commission
     total_fees = sum_kind(period_ops, OperationKind.FEE)
     total_dividends = sum_kind(period_ops, OperationKind.DIVIDEND)
     total_interest = sum_kind(period_ops, OperationKind.INTEREST)
 
     absolute_change = capital_final - capital_inicial
     pct_change = (absolute_change / capital_inicial) if abs(capital_inicial) > 1e-9 else None
+    # Inflows externos que no son rendimiento: aportaciones, retiradas y traspasos
     pnl_net_inflows = (sum_kind(after_start_ops, OperationKind.DEPOSIT)
-                       + sum_kind(after_start_ops, OperationKind.WITHDRAWAL))
+                       + sum_kind(after_start_ops, OperationKind.WITHDRAWAL)
+                       + sum_kind(after_start_ops, OperationKind.TRANSFER))
     pnl_excluding_inflows = absolute_change - pnl_net_inflows
 
     open_positions = list(last.positions) if last else []

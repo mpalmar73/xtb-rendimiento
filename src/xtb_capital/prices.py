@@ -97,7 +97,7 @@ class YahooProvider:
     name = "yahoo"
     base_url = "https://query1.finance.yahoo.com/v8/finance/chart/"
 
-    def __init__(self, timeout: int = 30, max_retries: int = 3, session: Any = None):
+    def __init__(self, timeout: int = 20, max_retries: int = 2, session: Any = None):
         self.timeout = timeout
         self.max_retries = max_retries
         if session is not None:
@@ -120,14 +120,14 @@ class YahooProvider:
             try:
                 resp = self._session.get(url, params=params, timeout=self.timeout)
                 if resp.status_code == 429:
-                    time.sleep(1.5 * (attempt + 1))
+                    time.sleep(1.0 * (attempt + 1))
                     continue
                 resp.raise_for_status()
                 payload = resp.json()
                 return self._parse(symbol, payload)
             except Exception as exc:  # noqa: BLE001 - queremos reintentar cualquier fallo
                 last_exc = exc
-                time.sleep(0.5 * (attempt + 1))
+                time.sleep(0.3 * (attempt + 1))
 
         raise PriceUnavailable(f"Yahoo Finance no respondió para '{symbol}': {last_exc}")
 
@@ -522,11 +522,14 @@ class PriceService:
             mapped_currency = mapped.currency
 
         candidates = symbol_candidates(xtb_ticker, self.provider.name, self.symbol_map)
+        # Limitamos el número de sondeos para no saturar la red.
+        max_candidates = 8
+        probe_candidates = candidates[:max_candidates]
         warnings: list[str] = []
         chosen: DailyCloses | None = None
         last_error: Exception | None = None
 
-        for cand in candidates:
+        for cand in probe_candidates:
             try:
                 dc = self._fetch_cached(cand, start, end)
             except PriceUnavailable as exc:
@@ -665,3 +668,4 @@ def _covers(dc: DailyCloses, start: date, end: date) -> bool:
     # La caché se guarda con el rango completo descargado; si el primer día
     # es <= start+14 y hay datos hasta el final, consideramos que cubre.
     return days[0] <= start and days[-1] >= end - timedelta(days=14)
+

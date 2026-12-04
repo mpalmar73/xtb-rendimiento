@@ -206,6 +206,7 @@ POS_CLOSE_PRICE_ALIASES = [
     "close price", "close rate", "precio cierre", "precio de cierre",
     "precio de venta", "sale price", "exit price", "precio salida", "close price ", "price close",
 ]
+POS_COMMISSION_ALIASES = ["commission", "comision", "comisiones", "comision de", "fee", "tasa"]
 
 # Valores de dirección
 _BUY_VALUES = {"buy", "compra", "long", "1", "b", "c", "bought", "comprado", "acquisto", "achat"}
@@ -249,6 +250,7 @@ class Position:
     close_time: datetime | None = None
     close_price: float | None = None
     position_id: str = ""
+    commission: float | None = None
     raw: dict[str, Any] = field(default_factory=dict)
 
     @property
@@ -471,6 +473,7 @@ def _build_colmap(headers: list[str]) -> dict[str, int]:
         "ptype": POS_TYPE_ALIASES,
         "pvolume": POS_VOLUME_ALIASES,
         "pid": POS_ID_ALIASES,
+        "pcommission": POS_COMMISSION_ALIASES,
         "open_time": POS_OPEN_TIME_ALIASES,
         "open_price": POS_OPEN_PRICE_ALIASES,
         "close_time": POS_CLOSE_TIME_ALIASES,
@@ -571,6 +574,7 @@ def _parse_positions(rows: list[list[Any]], colmap: dict[str, int], closed: bool
         close_time = parse_datetime(_cell(row, colmap.get("close_time"))) if closed else None
         close_price = parse_number(_cell(row, colmap.get("close_price"))) if closed else None
         pos_id = "" if _cell(row, colmap.get("pid")) is None else str(_cell(row, colmap.get("pid"))).strip()
+        commission = parse_number(_cell(row, colmap.get("pcommission")))
         raw = {f"col{i}": v for i, v in enumerate(row)}
         positions.append(Position(
             ticker=ticker,
@@ -581,6 +585,7 @@ def _parse_positions(rows: list[list[Any]], colmap: dict[str, int], closed: bool
             close_time=close_time,
             close_price=close_price,
             position_id=pos_id,
+            commission=commission,
             raw=raw,
         ))
     positions.sort(key=lambda p: p.open_time)
