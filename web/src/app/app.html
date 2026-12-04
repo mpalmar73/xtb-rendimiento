@@ -118,13 +118,15 @@
     <!-- Gráfico -->
     <section class="panel">
       <h2>Evolución diaria</h2>
-      <app-capital-chart [days]="filtered()" [currency]="currency()"></app-capital-chart>
+      <app-capital-chart [days]="filtered()" [currency]="currency()"
+                         (daySelected)="scrollToDay($event)"></app-capital-chart>
     </section>
 
     <section class="panel">
       <h2>Beneficio generado por las inversiones</h2>
       <p class="muted">Beneficio acumulado desde el inicio del rango, descontando aportaciones, retiradas y traspasos.</p>
-      <app-capital-chart [days]="filtered()" [currency]="currency()" mode="profit"></app-capital-chart>
+      <app-capital-chart [days]="filtered()" [currency]="currency()" mode="profit"
+                         (daySelected)="scrollToDay($event)"></app-capital-chart>
     </section>
 
     <!-- Análisis P&L del rango -->
@@ -184,7 +186,7 @@
     <!-- Detalle día a día -->
     <section class="panel">
       <h2>Detalle día a día ({{ filtered().length }})</h2>
-      <div class="table-wrap">
+      <div class="table-wrap" #movementScroll>
         <table>
           <thead><tr>
             <th>Fecha</th><th class="num">Efectivo</th><th class="num">Valor activos</th>
@@ -192,7 +194,7 @@
           </tr></thead>
           <tbody>
             @for (day of filteredDaysDesc(); track day.date) {
-              <tr>
+              <tr [attr.data-date]="day.date">
                 <td>{{ fmtDate(day.date) }}</td>
                 <td class="num">{{ fmtMoney(day.cash) }}</td>
                 <td class="num">{{ fmtMoney(day.holdings_value) }}</td>

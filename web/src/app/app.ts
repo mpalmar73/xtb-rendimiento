@@ -1,4 +1,4 @@
-import { Component, computed, inject, signal } from '@angular/core';
+import { Component, computed, ElementRef, inject, signal, ViewChild } from '@angular/core';
 import { CapitalChartComponent } from './capital-chart.component';
 import { CapitalService } from './capital.service';
 import { FileService, XtbFile } from './file.service';
@@ -17,6 +17,7 @@ interface Choice { id: string; label: string; json: string; }
 export class App {
   private readonly svc = inject(CapitalService);
   private readonly filesSvc = inject(FileService);
+  @ViewChild('movementScroll') private movementScroll?: ElementRef<HTMLDivElement>;
 
   // --- Mantenimiento de ficheros XTB ---
   readonly files = signal<XtbFile[]>([]);
@@ -75,6 +76,19 @@ export class App {
 
   /** Detalle día a día del rango (más reciente arriba). */
   readonly filteredDaysDesc = computed(() => [...this.filtered()].sort((a, b) => b.date.localeCompare(a.date)));
+
+  scrollToDay(date: string): void {
+    const container = this.movementScroll?.nativeElement;
+    if (!container) return;
+    const row = Array.from(container.querySelectorAll<HTMLTableRowElement>('tr[data-date]'))
+      .find((item) => item.dataset['date'] === date);
+    if (!row) return;
+
+    const containerRect = container.getBoundingClientRect();
+    const rowTop = container.scrollTop + row.getBoundingClientRect().top - containerRect.top;
+    const centeredTop = rowTop - (container.clientHeight - row.offsetHeight) / 2;
+    container.scrollTo({ top: Math.max(0, centeredTop), behavior: 'smooth' });
+  }
 
   constructor() {
     this.loadManifest();

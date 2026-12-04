@@ -1,4 +1,4 @@
-import { Component, computed, input, signal } from '@angular/core';
+import { Component, computed, input, output, signal } from '@angular/core';
 import { DayCapital } from './models';
 
 /** Gráfico SVG reactivo de evolución de capital (sin librerías externas). */
@@ -9,7 +9,8 @@ import { DayCapital } from './models';
     @if (days().length === 0) {
       <p class="muted">Sin datos para graficar.</p>
     } @else {
-      <div class="chart-wrap" (pointermove)="onPointerMove($event)" (pointerleave)="clearHover()">
+      <div class="chart-wrap" (pointermove)="onPointerMove($event)" (pointerleave)="clearHover()"
+           (click)="selectPoint($event)">
         <svg [attr.viewBox]="'0 0 ' + width + ' ' + height" class="chart" role="img"
              [attr.aria-label]="mode() === 'profit' ? 'Beneficio acumulado sin aportaciones ni retiradas' : 'Evolución diaria del capital'">
           <rect [attr.x]="padL" [attr.y]="padT" [attr.width]="w" [attr.height]="h" class="plot-bg" />
@@ -99,6 +100,7 @@ export class CapitalChartComponent {
   readonly days = input<DayCapital[]>([]);
   readonly currency = input<string>('EUR');
   readonly mode = input<'capital' | 'profit'>('capital');
+  readonly daySelected = output<string>();
   readonly hoveredIndex = signal<number | null>(null);
   readonly tooltipLeft = signal(8);
 
@@ -211,6 +213,17 @@ export class CapitalChartComponent {
   }
 
   onPointerMove(event: PointerEvent): void {
+    this.updateHover(event);
+  }
+
+  selectPoint(event: MouseEvent): void {
+    this.updateHover(event);
+    const index = this.hoveredIndex();
+    const day = index === null ? undefined : this.days()[index];
+    if (day) this.daySelected.emit(day.date);
+  }
+
+  private updateHover(event: MouseEvent): void {
     const container = event.currentTarget as HTMLElement;
     const svg = container.querySelector('svg.chart');
     if (!svg) return;
