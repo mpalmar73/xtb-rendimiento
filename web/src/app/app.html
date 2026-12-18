@@ -319,10 +319,13 @@
       </section>
     }
 
-    <p class="muted footer">
-      Última actualización: {{ fmtTimestamp(manifest()?.generated ?? d.generated) }} ·
-      Fuente: {{ d.source }} · proveedor {{ d.provider }}.
-      No es asesoramiento financiero. Los valores pueden diferir ligeramente de XTB.
-    </p>
   }
+
+  <p class="muted footer">
+    Versión compilada: {{ lastUpdated() }}
+    @if (data(); as d) {
+      · Fuente: {{ d.source }} · proveedor {{ d.provider }}.
+    }
+    No es asesoramiento financiero. Los valores pueden diferir ligeramente de XTB.
+  </p>
 </div>

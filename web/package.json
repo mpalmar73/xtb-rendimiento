@@ -3,10 +3,10 @@
   "version": "0.0.0",
   "scripts": {
     "ng": "ng",
-    "start": "ng serve",
-    "build": "ng build",
-    "watch": "ng build --watch --configuration development",
-    "test": "ng test"
+    "start": "node scripts/write-build-info.mjs && ng serve",
+    "build": "node scripts/write-build-info.mjs && ng build",
+    "watch": "node scripts/write-build-info.mjs && ng build --watch --configuration development",
+    "test": "node scripts/write-build-info.mjs && ng test"
   },
   "private": true,
   "packageManager": "npm@11.12.1",

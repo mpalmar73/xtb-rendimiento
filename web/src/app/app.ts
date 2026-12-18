@@ -4,6 +4,7 @@ import { CapitalService } from './capital.service';
 import { FileService, XtbFile } from './file.service';
 import { computeFilteredSummary } from './filtered-summary';
 import { CapitalData, FilteredSummary, Manifest, PositionSnapshot } from './models';
+import { APP_BUILD_TIMESTAMP } from './build-info.generated';
 
 interface Choice { id: string; label: string; json: string; }
 interface DailyVariation {
@@ -62,6 +63,7 @@ export class App {
   });
 
   readonly currency = computed(() => this.data()?.account_currency ?? 'EUR');
+  readonly lastUpdated = computed(() => this.fmtTimestamp(APP_BUILD_TIMESTAMP));
 
   /** Días filtrados por desde/hasta. */
   readonly filtered = computed(() => {
