@@ -7,6 +7,10 @@ export interface PositionSnapshot {
   value: number;
   price_missing: boolean;
   account?: string | null;
+  category?: string;
+  position_id?: string;
+  notional_value?: number | null;
+  margin_used?: number | null;
 }
 
 export interface DayMovement {

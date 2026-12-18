@@ -64,6 +64,11 @@ def test_real_xtb_instrument_vs_ticker(tmp_path):
             ["Product", "Instrument/Position", "Ticker", "Category", "Type", "Volume", "Value", "Current price",
              "Open price", "Open time (UTC)", "Stop Loss", "Take Profit", "Net Profit %", "Net Profit",
              "Gross Profit", "Margin", "Open Commission", "Swap", "Rollover"],
+            ["My Trades", "GOLD", "GOLD", "CFD", None, 0.006, 2275.74, 3792.85,
+             None, None, None, None, None, None, None, None, None, None, None],
+            ["My Trades", "GOLD", "GOLD", None, "BUY", 0.001, 379.29, 3792.85,
+             4146.69, "2026-10-19 10:00:00", None, None, -11.12, -41.49,
+             -35.38, 20.73, 0, -6.11, 0],
         ],
     })
     exp = load_xtb(xlsx)
@@ -73,6 +78,16 @@ def test_real_xtb_instrument_vs_ticker(tmp_path):
     assert len(exp.closed_positions) == 1
     assert exp.closed_positions[0].ticker == "AIR.FR"
     assert exp.closed_positions[0].direction == "BUY"
+    assert exp.open_positions_as_of == datetime(2026, 12, 4, 10, 13, 26, 634000)
+    assert len(exp.open_positions) == 1
+    cfd = exp.open_positions[0]
+    assert cfd.category == "CFD"  # categoría heredada de la fila resumen del ticker
+    assert cfd.current_price == pytest.approx(3792.85)
+    assert cfd.current_value == pytest.approx(379.29)
+    assert cfd.net_profit == pytest.approx(-41.49)
+    assert cfd.gross_profit == pytest.approx(-35.38)
+    assert cfd.margin == pytest.approx(20.73)
+    assert cfd.swap == pytest.approx(-6.11)
 
 
 @pytest.mark.parametrize("raw,kind", [

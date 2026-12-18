@@ -22,6 +22,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
+from statistics import median
 from typing import Any
 
 from .prices import PriceService
@@ -47,6 +48,10 @@ class PositionSnapshot:
     value: float  # en moneda de cuenta
     price_missing: bool = False
     account: str | None = None
+    category: str = ""
+    position_id: str = ""
+    notional_value: float | None = None
+    margin_used: float | None = None
 
 
 @dataclass
@@ -202,6 +207,8 @@ def compute_capital(
     warnings.extend(holding_warnings)
 
     event_dates = [o.date for o in cash_ops] + [e.date for e in holding_events]
+    if export.open_positions_as_of is not None:
+        event_dates.append(export.open_positions_as_of.date())
     today = date.today()
 
     if event_dates:
@@ -225,6 +232,17 @@ def compute_capital(
 
     # --- Activos ------------------------------------------------------- #
     tickers = sorted({e.ticker for e in holding_events})
+    all_positions = export.closed_positions + export.open_positions
+    positions_by_ticker: dict[str, list[Position]] = {}
+    for position in all_positions:
+        positions_by_ticker.setdefault(position.ticker, []).append(position)
+    cfd_positions_by_ticker = {
+        ticker: [position for position in positions if position.category.strip().upper() == "CFD"]
+        for ticker, positions in positions_by_ticker.items()
+    }
+    cfd_positions_by_ticker = {
+        ticker: positions for ticker, positions in cfd_positions_by_ticker.items() if positions
+    }
     events_by_ticker: dict[str, list] = {t: [] for t in tickers}
     for e in holding_events:
         events_by_ticker[e.ticker].append(e)
@@ -277,6 +295,34 @@ def compute_capital(
 
         # Avisos de precios faltantes en días con posición abierta
         _check_missing_prices(ticker, price_series, events_by_ticker[ticker], days, warnings)
+
+    cfd_contract_sizes, cfd_margin_rates = _infer_cfd_metrics(
+        cfd_positions_by_ticker,
+        price_data,
+        export.open_positions_as_of,
+        account_currency,
+        warnings,
+    )
+    if cfd_positions_by_ticker and export.open_positions_as_of is None:
+        warnings.append(
+            "La exportación no incluye la fecha del informe de posiciones abiertas; "
+            "el P/L CFD solo se puede estimar con precios diarios."
+        )
+    if export.open_positions_as_of is not None:
+        for positions in cfd_positions_by_ticker.values():
+            if any(position.close_time is None and position.net_profit is None for position in positions):
+                warnings.append(
+                    "Falta el P/L neto XTB de alguna posición CFD abierta; "
+                    "se usa una estimación por precio diario."
+                )
+            if any(
+                position.close_time is None and (position.swap or 0) + (position.rollover or 0) != 0
+                for position in positions
+            ):
+                warnings.append(
+                    "El P/L CFD de días anteriores al informe es una estimación por precio; "
+                    "el swap/rollover acumulado solo se refleja exactamente en la fecha del informe."
+                )
 
     movements_by_day = _build_day_movements(
         export, cash_ops, account_currency, price_data, start, end,
@@ -334,6 +380,74 @@ def compute_capital(
         positions: list[PositionSnapshot] = []
         holdings_value = 0.0
         for t in tickers:
+            if t in cfd_positions_by_ticker:
+                pdata = price_data[t]
+                for position_index, position in enumerate(cfd_positions_by_ticker[t]):
+                    if position.open_time.date() > d or (
+                        position.close_time is not None and position.close_time.date() <= d
+                    ):
+                        continue
+
+                    is_report_snapshot = (
+                        export.open_positions_as_of is not None
+                        and d == export.open_positions_as_of.date()
+                        and position.close_time is None
+                    )
+                    price = pdata["prices"].get(d)
+                    if is_report_snapshot and position.current_price is not None:
+                        price = position.current_price
+                    fx = pdata["fx"].get(d, 1.0) or 1.0
+                    contract_size = cfd_contract_sizes.get(t)
+                    if price is None and is_report_snapshot:
+                        price = position.current_price
+
+                    if is_report_snapshot and position.net_profit is not None:
+                        value = position.net_profit
+                    elif contract_size is not None and position.open_price is not None and price is not None:
+                        direction = 1.0 if position.direction == "BUY" else -1.0
+                        value = (
+                            direction
+                            * position.volume
+                            * contract_size
+                            * (price - position.open_price)
+                            * fx
+                        )
+                    else:
+                        value = 0.0
+
+                    if is_report_snapshot and position.current_value is not None:
+                        notional = abs(position.current_value)
+                    elif contract_size is not None and price is not None:
+                        notional = position.volume * contract_size * price * fx
+                    else:
+                        notional = None
+
+                    if is_report_snapshot and position.margin is not None:
+                        margin = abs(position.margin)
+                    elif notional is not None and t in cfd_margin_rates:
+                        margin = notional * cfd_margin_rates[t]
+                    else:
+                        margin = None
+
+                    holdings_value += value
+                    positions.append(PositionSnapshot(
+                        ticker=t,
+                        symbol_used=pdata["symbol_used"],
+                        quantity=round(position.volume * (1 if position.direction == "BUY" else -1), 8),
+                        price=None if price is None else round(price, 6),
+                        currency=pdata["currency"],
+                        value=round(value, 2),
+                        price_missing=price is None,
+                        category=position.category,
+                        position_id=(
+                            position.position_id
+                            or f"{position.open_time.isoformat()}:{position_index}"
+                        ),
+                        notional_value=None if notional is None else round(notional, 2),
+                        margin_used=None if margin is None else round(margin, 2),
+                    ))
+                continue
+
             qty = holdings[t]
             if abs(qty) < 1e-12:
                 continue
@@ -350,6 +464,8 @@ def compute_capital(
                 currency=pdata["currency"],
                 value=round(value, 2),
                 price_missing=price is None,
+                category=_position_category(positions_by_ticker.get(t, [])),
+                notional_value=round(value, 2),
             ))
 
         total = cash + holdings_value
@@ -384,6 +500,90 @@ def compute_capital(
 # --------------------------------------------------------------------------- #
 # Helpers
 # --------------------------------------------------------------------------- #
+
+
+def _position_category(positions: list[Position]) -> str:
+    return next((position.category for position in positions if position.category), "")
+
+
+def _infer_cfd_metrics(
+    positions_by_ticker: dict[str, list[Position]],
+    price_data: dict[str, dict[str, Any]],
+    open_positions_as_of: datetime | None,
+    account_currency: str,
+    warnings: list[str],
+) -> tuple[dict[str, float], dict[str, float]]:
+    contract_sizes: dict[str, float] = {}
+    margin_rates: dict[str, float] = {}
+
+    for ticker, positions in positions_by_ticker.items():
+        contract_candidates: list[float] = []
+        margin_candidates: list[float] = []
+        pdata = price_data.get(ticker, {})
+        fx_series = pdata.get("fx", {})
+        same_currency = pdata.get("currency", account_currency) == account_currency
+
+        for position in positions:
+            if position.close_time is not None and (
+                position.gross_profit is not None
+                and position.open_price is not None
+                and position.close_price is not None
+            ):
+                price_delta = abs(position.close_price - position.open_price)
+                if price_delta > 1e-12:
+                    fx = fx_series.get(position.close_time.date())
+                    if fx is not None or same_currency:
+                        contract_candidates.append(
+                            abs(position.gross_profit)
+                            / (position.volume * price_delta * (fx or 1.0))
+                        )
+
+            if (
+                position.close_time is None
+                and position.current_value is not None
+                and position.current_price is not None
+                and position.current_price > 0
+            ):
+                snapshot_date = open_positions_as_of.date() if open_positions_as_of else position.open_time.date()
+                fx = fx_series.get(snapshot_date)
+                if fx is not None or same_currency:
+                    contract_candidates.append(
+                        abs(position.current_value)
+                        / (position.volume * position.current_price * (fx or 1.0))
+                    )
+
+        contract_candidates = [candidate for candidate in contract_candidates if candidate > 0]
+        if contract_candidates:
+            contract_sizes[ticker] = median(contract_candidates)
+
+        contract_size = contract_sizes.get(ticker)
+        if contract_size is None:
+            warnings.append(
+                f"No se pudo determinar el tamaño contractual del CFD {ticker}; "
+                "su P/L diario anterior al cierre no se puede estimar."
+            )
+            continue
+
+        for position in positions:
+            if position.margin is None:
+                continue
+            if position.close_time is None and position.current_value is not None:
+                notional = abs(position.current_value)
+            elif position.open_price is not None:
+                fx = fx_series.get(position.open_time.date())
+                if fx is None and not same_currency:
+                    continue
+                notional = position.volume * contract_size * position.open_price * (fx or 1.0)
+            else:
+                continue
+            if notional > 1e-12:
+                margin_candidates.append(abs(position.margin) / notional)
+
+        margin_candidates = [candidate for candidate in margin_candidates if candidate > 0]
+        if margin_candidates:
+            margin_rates[ticker] = median(margin_candidates)
+
+    return contract_sizes, margin_rates
 
 
 def _day_flows(ops) -> dict[str, float]:

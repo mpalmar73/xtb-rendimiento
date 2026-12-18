@@ -155,7 +155,7 @@ def render_html(result: CapitalResult, *, title: str = "Evolución de mi capital
         ("Resultado sin aportaciones", fmt_money(s.pnl_excluding_inflows, ccy),
          "pos" if s.pnl_excluding_inflows >= 0 else "neg"),
         ("Efectivo", fmt_money(s.cash_final, ccy), ""),
-        ("Valor en activos", fmt_money(s.holdings_value_final, ccy), ""),
+        ("Activos + P/L CFD", fmt_money(s.holdings_value_final, ccy), ""),
         ("Máx. caída", fmt_pct(s.max_drawdown_pct), "neg"),
     ]
     cards_html = "".join(
@@ -305,7 +305,7 @@ def render_html(result: CapitalResult, *, title: str = "Evolución de mi capital
   <div class="table-wrap">
     <table>
       <thead><tr>
-        <th>Fecha</th><th class="num">Efectivo</th><th class="num">Valor activos</th>
+        <th>Fecha</th><th class="num">Efectivo</th><th class="num">Activos + P/L CFD</th>
         <th class="num">Capital total</th><th class="num">Δ día</th><th class="num">Δ %</th>
       </tr></thead>
       <tbody>{table_html}</tbody>
@@ -339,17 +339,21 @@ def _positions_table(positions: list[PositionSnapshot], currency: str) -> str:
         return '<p class="muted">Sin posiciones abiertas al final del periodo.</p>'
     rows = "".join(
         "<tr>"
+        f"<td>{_esc(p.category or '—')}</td>"
         f"<td>{_esc(p.ticker)}</td>"
         f"<td>{_esc(p.symbol_used)}</td>"
         f"<td class='num'>{fmt_num(p.quantity, 4)}</td>"
         f"<td class='num'>{_esc(fmt_money(p.price, p.currency))}</td>"
-        f"<td class='num strong'>{_esc(fmt_money(p.value, currency))}</td>"
+        f"<td class='num strong'>{_esc(fmt_money(p.value, currency)) if p.category.upper() == 'CFD' else '—'}</td>"
+        f"<td class='num'>{_esc(fmt_money(p.notional_value, currency)) if p.notional_value is not None else '—'}</td>"
+        f"<td class='num'>{_esc(fmt_money(p.margin_used, currency)) if p.margin_used is not None else '—'}</td>"
         + ("<td class='neg'>sin precio</td>" if p.price_missing else "<td></td>")
         + "</tr>"
         for p in positions
     )
     return (
-        "<table><thead><tr><th>Ticker</th><th>Símbolo</th><th class='num'>Cantidad</th>"
-        "<th class='num'>Precio cierre</th><th class='num'>Valor</th><th></th></tr></thead>"
+        "<table><thead><tr><th>Tipo</th><th>Ticker</th><th>Símbolo</th><th class='num'>Cantidad</th>"
+        "<th class='num'>Precio actual</th><th class='num'>P/L no realizado</th>"
+        "<th class='num'>Exposición nominal</th><th class='num'>Margen</th><th></th></tr></thead>"
         f"<tbody>{rows}</tbody></table>"
     )

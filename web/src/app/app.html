@@ -111,7 +111,7 @@
         <div class="value">{{ fmtMoney(s.resultado_sin_aportaciones) }}</div>
         <div class="sub">{{ s.is_profit ? '📈 Beneficio' : '📉 Pérdida' }}</div></div>
       <div class="card"><div class="label">Efectivo</div><div class="value">{{ fmtMoney(s.cash_final) }}</div></div>
-      <div class="card"><div class="label">Valor en activos</div><div class="value">{{ fmtMoney(s.holdings_value_final) }}</div></div>
+      <div class="card"><div class="label">Valor activos + P/L CFD</div><div class="value">{{ fmtMoney(s.holdings_value_final) }}</div></div>
       <div class="card"><div class="label">Máx. caída</div><div class="value neg">{{ fmtPct(s.max_drawdown_pct) }}</div></div>
     </div>
 
@@ -164,18 +164,21 @@
     <!-- Posiciones abiertas al final del rango -->
     <section class="panel">
       <h2>Posiciones abiertas al final del rango</h2>
+      <p class="muted">En CFDs, el capital incluye el P/L no realizado; la exposición nominal y el margen se muestran aparte.</p>
       @if (openPositions().length === 0) {
         <p class="muted">Sin posiciones abiertas.</p>
       } @else {
         <table>
-          <thead><tr><th>Cuenta</th><th>Ticker</th><th>Símbolo</th><th class="num">Cantidad</th><th class="num">Precio cierre</th><th class="num">Valor</th></tr></thead>
+          <thead><tr><th>Cuenta</th><th>Tipo</th><th>Ticker</th><th>Símbolo</th><th class="num">Cantidad</th><th class="num">Precio actual</th><th class="num">P/L no realizado</th><th class="num">Exposición nominal</th><th class="num">Margen</th></tr></thead>
           <tbody>
-            @for (p of openPositions(); track p.ticker + ':' + (p.account ?? '')) {
+            @for (p of openPositions(); track p.ticker + ':' + p.position_id + ':' + (p.account ?? '')) {
               <tr>
-                <td>{{ p.account || '—' }}</td><td>{{ p.ticker }}</td><td>{{ p.symbol_used }}</td>
+                <td>{{ p.account || '—' }}</td><td>{{ p.category || '—' }}</td><td>{{ p.ticker }}</td><td>{{ p.symbol_used }}</td>
                 <td class="num">{{ fmtNum(p.quantity, 4) }}</td>
                 <td class="num">{{ fmtMoney(p.price) }}</td>
-                <td class="num strong">{{ fmtMoney(p.value) }}</td>
+                <td class="num strong">{{ p.category?.toUpperCase() === 'CFD' ? fmtMoney(p.value) : '—' }}</td>
+                <td class="num">{{ p.notional_value == null ? '—' : fmtMoney(p.notional_value) }}</td>
+                <td class="num">{{ p.margin_used == null ? '—' : fmtMoney(p.margin_used) }}</td>
               </tr>
             }
           </tbody>
@@ -189,7 +192,7 @@
       <div class="table-wrap" #movementScroll>
         <table>
           <thead><tr>
-            <th></th><th>Fecha</th><th class="num">Efectivo</th><th class="num">Valor activos</th>
+            <th></th><th>Fecha</th><th class="num">Efectivo</th><th class="num">Activos + P/L CFD</th>
             <th class="num">Capital total</th><th class="num">Δ día</th><th class="num">Δ %</th><th class="num">Inflow</th>
           </tr></thead>
           <tbody>

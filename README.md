@@ -205,11 +205,17 @@ npm start                               # 3) http://localhost:4200
   al filtrar; tabla día a día; equivalencia de símbolos; avisos.
 - **Convención fin de día** idéntica al backend Python; `net_inflow` por día
   para que el P&L del rango cuadre (`d1 < x <= d2`).
+- Para los **CFDs**, el capital suma el efectivo y el P/L no realizado; el
+  nominal y el margen quedan separados y no se contabilizan como capital.
+  El corte actual usa el P/L neto del informe XTB; los días anteriores se
+  estiman con precios diarios y el informe advierte que no incluyen el swap
+  histórico exacto.
 
 **JSON emitido** (`web/public/data/`): por cuenta `<nombre>.json`,
 `capital_TOTAL_<MONEDA>.json`, `manifest.json`. Cada `day` incluye
 `cash/holdings_value/total/day_change/day_change_pct`, `deposits/withdrawals/
-transfers/net_inflow`, `commissions/fees/dividends/interest/taxes`, `positions`.
+transfers/net_inflow`, `commissions/fees/dividends/interest/taxes`, `positions`
+(incluye categoría, P/L CFD, exposición nominal y margen).
 Flags: `--no-json`, `--no-html`, `--json-dir`. `web/public/data/` en `.gitignore`.
 
 **Regenerar al actualizar XTB**: vuelve a `python scripts/regenerate.py`

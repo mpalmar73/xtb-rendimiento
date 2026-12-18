@@ -95,6 +95,8 @@ def compute_combined_capital(
                 all_event_dates.append(pos.close_time.date())
         for pos in exp.open_positions:
             all_event_dates.append(pos.open_time.date())
+        if exp.open_positions_as_of is not None:
+            all_event_dates.append(exp.open_positions_as_of.date())
 
     today = date.today()
     if all_event_dates:
@@ -148,7 +150,19 @@ def compute_combined_capital(
             combined_hold[d] += sd.holdings_value * fx
             combined_contributed[d] += sd.net_contributed * fx
             combined_positions[d].extend(
-                replace(position, value=round(position.value * fx, 2), account=label)
+                replace(
+                    position,
+                    value=round(position.value * fx, 2),
+                    notional_value=(
+                        None if position.notional_value is None
+                        else round(position.notional_value * fx, 2)
+                    ),
+                    margin_used=(
+                        None if position.margin_used is None
+                        else round(position.margin_used * fx, 2)
+                    ),
+                    account=label,
+                )
                 for position in sd.positions
             )
             combined_movements[d].extend(replace(m, account=label) for m in sd.movements)

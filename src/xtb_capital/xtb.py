@@ -210,6 +210,14 @@ POS_CLOSE_PRICE_ALIASES = [
     "precio de venta", "sale price", "exit price", "precio salida", "close price ", "price close",
 ]
 POS_COMMISSION_ALIASES = ["commission", "comision", "comisiones", "comision de", "fee", "tasa"]
+POS_CATEGORY_ALIASES = ["category", "categoria", "categoría"]
+POS_CURRENT_PRICE_ALIASES = ["current price", "precio actual", "precio de mercado"]
+POS_CURRENT_VALUE_ALIASES = ["value", "current value", "market value", "valor actual", "valor de mercado"]
+POS_NET_PROFIT_ALIASES = ["net profit", "profit/loss", "profit loss", "beneficio neto", "ganancia neta"]
+POS_GROSS_PROFIT_ALIASES = ["gross profit", "beneficio bruto", "ganancia bruta"]
+POS_MARGIN_ALIASES = ["margin", "margen"]
+POS_SWAP_ALIASES = ["swap"]
+POS_ROLLOVER_ALIASES = ["rollover"]
 
 # Valores de dirección
 _BUY_VALUES = {"buy", "compra", "long", "1", "b", "c", "bought", "comprado", "acquisto", "achat"}
@@ -254,6 +262,14 @@ class Position:
     close_price: float | None = None
     position_id: str = ""
     commission: float | None = None
+    category: str = ""
+    current_price: float | None = None
+    current_value: float | None = None
+    net_profit: float | None = None
+    gross_profit: float | None = None
+    margin: float | None = None
+    swap: float | None = None
+    rollover: float | None = None
     raw: dict[str, Any] = field(default_factory=dict)
 
     @property
@@ -286,6 +302,7 @@ class XTBExport:
     cash_sheet: str | None = None
     closed_sheet: str | None = None
     open_sheet: str | None = None
+    open_positions_as_of: datetime | None = None
     warnings: list[str] = field(default_factory=list)
 
     @property
@@ -359,6 +376,7 @@ def load_xtb(path: str | Path) -> XTBExport:
 
     if open_name is not None:
         rows = _sheet_rows(raw_sheets[open_name])
+        export.open_positions_as_of = _parse_positions_as_of(rows)
         header_idx, colmap = _detect_header(rows, required_any=[POS_VOLUME_ALIASES, POS_OPEN_TIME_ALIASES, POS_TICKER_ALIASES])
         if header_idx is not None:
             export.open_positions = _parse_positions(rows[header_idx + 1:], colmap, closed=False)
@@ -408,7 +426,8 @@ def _find_sheet(sheets: dict[str, Any], aliases: list[str], exclude: tuple[str, 
 
 
 def _norm_cell(cell: Any) -> str:
-    return normalize_header(cell)
+    header = normalize_header(cell)
+    return f"{header} percent" if "%" in str(cell) else header
 
 
 def _match_column(headers: list[str], aliases: list[str]) -> int | None:
@@ -477,17 +496,30 @@ def _build_colmap(headers: list[str]) -> dict[str, int]:
         "pvolume": POS_VOLUME_ALIASES,
         "pid": POS_ID_ALIASES,
         "pcommission": POS_COMMISSION_ALIASES,
+        "pcategory": POS_CATEGORY_ALIASES,
         "open_time": POS_OPEN_TIME_ALIASES,
         "open_price": POS_OPEN_PRICE_ALIASES,
         "close_time": POS_CLOSE_TIME_ALIASES,
         "close_price": POS_CLOSE_PRICE_ALIASES,
+        "current_price": POS_CURRENT_PRICE_ALIASES,
+        "current_value": POS_CURRENT_VALUE_ALIASES,
+        "net_profit": POS_NET_PROFIT_ALIASES,
+        "gross_profit": POS_GROSS_PROFIT_ALIASES,
+        "margin": POS_MARGIN_ALIASES,
+        "swap": POS_SWAP_ALIASES,
+        "rollover": POS_ROLLOVER_ALIASES,
     }
     colmap: dict[str, int] = {}
     # Las columnas de fecha se resuelven antes que las numéricas para evitar
     # que una cabecera como "Value date" se confunda con "Amount".
     ordered_keys = sorted(specs, key=lambda k: 0 if "time" in k or k.endswith("date") else 1)
     for key in ordered_keys:
-        idx = _match_column(headers, specs[key])
+        aliases = specs[key]
+        if key == "pid":
+            aliases = [alias for alias in aliases if normalize_header(alias) not in ("position", "posicion")]
+        idx = _match_column(headers, aliases)
+        if idx is None and key == "pid":
+            idx = next((i for i, header in enumerate(headers) if header in ("position", "posicion")), None)
         if idx is not None:
             colmap[key] = idx
     return colmap
@@ -506,6 +538,15 @@ def _clean_ticker(value: Any) -> str | None:
     if not text or text.lower() in ("nan", "none", "-"):
         return None
     return text.upper()
+
+
+def _clean_category(value: Any) -> str:
+    if value is None:
+        return ""
+    text = str(value).strip()
+    if not text or normalize_text(text) in ("nan", "none", "-"):
+        return ""
+    return text
 
 
 # --------------------------------------------------------------------------- #
@@ -562,6 +603,12 @@ def _norm_direction(value: Any) -> str:
 def _parse_positions(rows: list[list[Any]], colmap: dict[str, int], closed: bool) -> list[Position]:
     positions: list[Position] = []
     ticker_key = "pticker" if "pticker" in colmap else "ticker"
+    categories: dict[str, str] = {}
+    for row in rows:
+        ticker = _clean_ticker(_cell(row, colmap.get(ticker_key)))
+        category = _clean_category(_cell(row, colmap.get("pcategory")))
+        if ticker and category:
+            categories[ticker] = category
     for row in rows:
         if not any(c is not None and str(c).strip() for c in row):
             continue
@@ -578,6 +625,7 @@ def _parse_positions(rows: list[list[Any]], colmap: dict[str, int], closed: bool
         close_price = parse_number(_cell(row, colmap.get("close_price"))) if closed else None
         pos_id = "" if _cell(row, colmap.get("pid")) is None else str(_cell(row, colmap.get("pid"))).strip()
         commission = parse_number(_cell(row, colmap.get("pcommission")))
+        category = _clean_category(_cell(row, colmap.get("pcategory"))) or categories.get(ticker, "")
         raw = {f"col{i}": v for i, v in enumerate(row)}
         positions.append(Position(
             ticker=ticker,
@@ -589,10 +637,29 @@ def _parse_positions(rows: list[list[Any]], colmap: dict[str, int], closed: bool
             close_price=close_price,
             position_id=pos_id,
             commission=commission,
+            category=category,
+            current_price=parse_number(_cell(row, colmap.get("current_price"))),
+            current_value=parse_number(_cell(row, colmap.get("current_value"))),
+            net_profit=parse_number(_cell(row, colmap.get("net_profit"))),
+            gross_profit=parse_number(_cell(row, colmap.get("gross_profit"))),
+            margin=parse_number(_cell(row, colmap.get("margin"))),
+            swap=parse_number(_cell(row, colmap.get("swap"))),
+            rollover=parse_number(_cell(row, colmap.get("rollover"))),
             raw=raw,
         ))
     positions.sort(key=lambda p: p.open_time)
     return positions
+
+
+def _parse_positions_as_of(rows: list[list[Any]]) -> datetime | None:
+    for row in rows:
+        if not row:
+            continue
+        label = normalize_text(row[0])
+        if "data as of report generated" in label or "datos a fecha de generacion" in label:
+            if len(row) > 1:
+                return parse_datetime(row[1])
+    return None
 
 
 # --------------------------------------------------------------------------- #

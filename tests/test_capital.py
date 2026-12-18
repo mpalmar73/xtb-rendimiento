@@ -147,3 +147,82 @@ def test_open_position_valued_each_day():
     assert totals[date(2024, 1, 3)] == pytest.approx(110.0)
     assert totals[date(2024, 1, 5)] == pytest.approx(120.0)
     assert res.summary.open_positions  # sigue abierta
+
+
+def test_cfd_equity_uses_unrealized_pnl_notional_and_margin_separately():
+    """Un CFD aporta su P/L al capital, no el nominal ni el margen."""
+    from xtb_capital.xtb import CashOperation, Position, XTBExport
+
+    as_of = datetime(2024, 1, 3, 12, 0)
+    prices = {
+        "GOLD": {
+            date(2024, 1, 1): 100.0,
+            date(2024, 1, 2): 110.0,
+            date(2024, 1, 3): 120.0,
+        },
+    }
+    svc = PriceService(FakeProvider(prices, currency="EUR"), account_currency="EUR")
+    exp = XTBExport(
+        cash_operations=[
+            CashOperation(kind="deposit", raw_type="Deposit", ticker=None,
+                          timestamp=datetime(2024, 1, 1, 9), amount=100.0),
+        ],
+        open_positions=[
+            Position(
+                ticker="GOLD", direction="BUY", volume=0.1,
+                open_time=datetime(2024, 1, 1, 10), open_price=100.0,
+                category="CFD", current_price=120.0, current_value=1200.0,
+                net_profit=19.0, gross_profit=20.0, margin=60.0, swap=-1.0,
+            ),
+        ],
+        open_positions_as_of=as_of,
+    )
+
+    result = compute_capital(exp, svc, account_currency="EUR")
+    days = {day.day: day for day in result.days}
+    assert days[date(2024, 1, 2)].total == pytest.approx(200.0)
+    assert days[date(2024, 1, 3)].total == pytest.approx(119.0)
+    assert days[date(2024, 1, 3)].holdings_value == pytest.approx(19.0)
+
+    position = days[date(2024, 1, 3)].positions[0]
+    assert position.value == pytest.approx(19.0)
+    assert position.notional_value == pytest.approx(1200.0)
+    assert position.margin_used == pytest.approx(60.0)
+    assert result.summary.open_positions[0].value == pytest.approx(19.0)
+
+
+def test_closed_cfd_realized_pl_is_not_counted_twice():
+    """Al cerrar un CFD, el P/L realizado queda en efectivo, no en posiciones."""
+    from xtb_capital.xtb import CashOperation, Position, XTBExport
+
+    prices = {
+        "GOLD": {
+            date(2024, 1, 1): 100.0,
+            date(2024, 1, 2): 110.0,
+            date(2024, 1, 3): 120.0,
+        },
+    }
+    svc = PriceService(FakeProvider(prices, currency="EUR"), account_currency="EUR")
+    exp = XTBExport(
+        cash_operations=[
+            CashOperation(kind="deposit", raw_type="Deposit", ticker=None,
+                          timestamp=datetime(2024, 1, 1, 9), amount=100.0),
+            CashOperation(kind="other", raw_type="Close trade", ticker="GOLD",
+                          timestamp=datetime(2024, 1, 3, 10), amount=190.0),
+        ],
+        closed_positions=[
+            Position(
+                ticker="GOLD", direction="BUY", volume=0.1,
+                open_time=datetime(2024, 1, 1, 10), open_price=100.0,
+                close_time=datetime(2024, 1, 3, 10), close_price=120.0,
+                category="CFD", gross_profit=200.0,
+            ),
+        ],
+    )
+
+    result = compute_capital(exp, svc, account_currency="EUR")
+    days = {day.day: day for day in result.days}
+    assert days[date(2024, 1, 2)].total == pytest.approx(200.0)
+    assert days[date(2024, 1, 3)].cash == pytest.approx(290.0)
+    assert days[date(2024, 1, 3)].holdings_value == pytest.approx(0.0)
+    assert days[date(2024, 1, 3)].total == pytest.approx(290.0)
