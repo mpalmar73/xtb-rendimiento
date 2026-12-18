@@ -63,6 +63,62 @@
     }
   </section>
 
+  <section class="panel symbols">
+    <div class="files-head">
+      <button type="button" class="ghost" (click)="showSymbolMappings.set(!showSymbolMappings())"
+              [attr.aria-expanded]="showSymbolMappings()">
+        {{ showSymbolMappings() ? '▾' : '▸' }} Equivalencias de tickers XTB → Yahoo Finance ({{ symbolMappings().length }})
+      </button>
+      <a class="link" (click)="showSymbolMappings.set(true); reloadSymbolMappings()">actualizar equivalencias</a>
+    </div>
+
+    @if (showSymbolMappings()) {
+      <div class="files-body">
+        <p class="muted">
+          Indica el ticker de XTB y el símbolo exacto de Yahoo Finance (por ejemplo, <code>SAN</code> → <code>SAN.MC</code>).
+          La lista incluye equivalencias guardadas y símbolos usados automáticamente en los datos actuales.
+          Al guardar, también se persistirán esos símbolos automáticos en <code>{{ symbolMapFile() || 'el volumen persistente configurado' }}</code>.
+        </p>
+        @if (symbolMapLoading()) {
+          <p class="muted">Cargando equivalencias…</p>
+        } @else if (symbolMappings().length === 0) {
+          <p class="muted">No hay equivalencias guardadas ni tickers detectados en los datos actuales.</p>
+        } @else {
+          <table class="symbols-table">
+            <thead><tr><th>Ticker XTB</th><th>Símbolo Yahoo Finance</th><th></th></tr></thead>
+            <tbody>
+              @for (mapping of symbolMappings(); track $index; let i = $index) {
+                <tr>
+                  <td>
+                    <input type="text" class="subdir" maxlength="100" [value]="mapping.ticker"
+                           (input)="updateSymbolMapping(i, 'ticker', $any($event.target).value)"
+                           [disabled]="symbolMapBusy()" aria-label="Ticker de XTB">
+                  </td>
+                  <td>
+                    <input type="text" class="subdir" maxlength="100" [value]="mapping.symbol"
+                           (input)="updateSymbolMapping(i, 'symbol', $any($event.target).value)"
+                           [disabled]="symbolMapBusy()" aria-label="Símbolo de Yahoo Finance">
+                  </td>
+                  <td class="num"><button type="button" class="danger" (click)="removeSymbolMapping(i)"
+                                          [disabled]="symbolMapBusy()">Eliminar</button></td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        }
+        @if (symbolMapMessage(); as msg) { <p class="file-msg">{{ msg }}</p> }
+        <div class="upload-row">
+          <button type="button" class="ghost" (click)="addSymbolMapping()" [disabled]="symbolMapBusy() || symbolMapLoading()">
+            Añadir equivalencia
+          </button>
+          <button type="button" (click)="saveSymbolMappings()" [disabled]="symbolMapBusy() || symbolMapLoading()">
+            {{ symbolMapBusy() ? 'Guardando…' : 'Guardar y regenerar datos' }}
+          </button>
+        </div>
+      </div>
+    }
+  </section>
+
   <section class="panel controls">
     <label>
       Vista
@@ -100,7 +156,7 @@
 
     <!-- KPIs del rango filtrado -->
     <div class="cards">
-      <div class="card"><div class="label">Capital inicial</div><div class="value">{{ fmtMoney(s.capital_inicial) }}</div></div>
+      <div class="card"><div class="label">Capital inicial (cierre del día anterior)</div><div class="value">{{ fmtMoney(s.capital_inicial) }}</div></div>
       <div class="card"><div class="label">Capital final</div><div class="value">{{ fmtMoney(s.capital_final) }}</div></div>
       <div class="card" [class.pos]="s.cambio >= 0" [class.neg]="s.cambio < 0">
         <div class="label">Cambio</div><div class="value">{{ fmtMoney(s.cambio) }}</div></div>

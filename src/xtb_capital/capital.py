@@ -1,6 +1,6 @@
 """Cálculo de la evolución diaria del capital.
 
-Modelo (consistente, fin de día):
+Modelo de valoración diaria:
 
     capital(d) = efectivo_al_cierre(d) + valor_de_posiciones_al_cierre(d)
 
@@ -8,9 +8,10 @@ Modelo (consistente, fin de día):
     fecha <= d (aportaciones, retiradas, compras, ventas, comisiones,
     dividendos, intereses, impuestos...). Los eventos se aplican por el día
     natural en que ocurren; una operación del día d cuenta ya en d.
-  - **Posiciones**: cantidad de cada activo reconstruida día a día. Se valora
-    a **precio de cierre** de d (`close(d)`). Si no hay cierre ese día
-    (fin de semana/festivo/sin dato), se usa el último cierre conocido.
+  - **Posiciones**: cantidad de cada activo reconstruida día a día. Los días
+    históricos se valoran al cierre diario. En la fecha actual, las posiciones
+    abiertas usan el valor más reciente de la vela diaria de Yahoo. Si no hay
+    cotización ese día (fin de semana/festivo), se usa el último cierre real.
   - **Divisas**: si el activo cotiza en otra moneda que la cuenta, se convierte
     con el tipo de cambio de cierre del día a la moneda de la cuenta.
 
@@ -25,7 +26,7 @@ from datetime import date, datetime, timedelta
 from statistics import median
 from typing import Any
 
-from .prices import PriceService
+from .prices import PriceService, PriceUnavailable
 from .xtb import CashOperation, OperationKind, Position, XTBExport, build_holding_events
 
 __all__ = [
@@ -283,8 +284,16 @@ def compute_capital(
     days = _day_range(start, end)
 
     # --- Activos ------------------------------------------------------- #
-    tickers = sorted({e.ticker for e in holding_events})
     all_positions = export.closed_positions + export.open_positions
+    tickers = sorted({e.ticker for e in holding_events} | {p.ticker for p in all_positions})
+    refresh_open_tickers = (
+        {
+            position.ticker for position in all_positions
+            if _position_active_on_day(position, end)
+        }
+        if end == date.today() and price_service.provider.name == "yahoo"
+        else set()
+    )
     positions_by_ticker: dict[str, list[Position]] = {}
     for position in all_positions:
         positions_by_ticker.setdefault(position.ticker, []).append(position)
@@ -300,6 +309,10 @@ def compute_capital(
         events_by_ticker[e.ticker].append(e)
     for t in tickers:
         events_by_ticker[t].sort(key=lambda e: e.timestamp)
+        if end == date.today() and price_service.provider.name == "yahoo":
+            quantity = sum(event.delta for event in events_by_ticker[t] if event.date <= end)
+            if abs(quantity) > 1e-12:
+                refresh_open_tickers.add(t)
 
     # --- Precios ------------------------------------------------------- #
     resolved_symbols: list[dict[str, Any]] = []
@@ -336,6 +349,7 @@ def compute_capital(
             "currency": instrument_ccy,
             "fx": fx_series,
             "symbol_used": resolved.symbol_used,
+            "hint_value": hint_value,
         }
         resolved_symbols.append({
             "xtb_ticker": ticker,
@@ -347,6 +361,49 @@ def compute_capital(
 
         # Avisos de precios faltantes en días con posición abierta
         _check_missing_prices(ticker, price_series, events_by_ticker[ticker], days, warnings)
+
+    # Segunda pasada: consultar cotizaciones recientes para posiciones que siguen
+    # abiertas hoy, después de resolver todos los tickers y cargar su historial.
+    resolved_by_ticker = {item["xtb_ticker"]: item for item in resolved_symbols}
+    for ticker in sorted(refresh_open_tickers.intersection(price_data)):
+        try:
+            refreshed = price_service.refresh_latest_close(ticker, start, end)
+        except PriceUnavailable as exc:
+            warning = (
+                f"'{ticker}': no se pudo actualizar la cotización de hoy desde Yahoo; "
+                f"se conserva el último precio disponible. {exc}"
+            )
+            warnings.append(warning)
+            resolved_by_ticker[ticker]["symbol_warnings"].append(warning)
+            continue
+        price_data[ticker]["prices"] = _forward_fill(
+            refreshed.closes, days, price_data[ticker]["hint_value"],
+        )
+        price_data[ticker]["symbol_used"] = refreshed.symbol_used
+        resolved_by_ticker[ticker]["n_prices"] = len(refreshed.closes)
+        resolved_by_ticker[ticker]["symbol_warnings"] = refreshed.warnings
+
+    refresh_fx_currencies = {
+        price_data[ticker]["currency"]
+        for ticker in refresh_open_tickers.intersection(price_data)
+        if price_data[ticker]["currency"] != account_currency
+    }
+    for currency in sorted(refresh_fx_currencies):
+        try:
+            fx_closes = price_service.refresh_latest_fx(currency, account_currency, end)
+        except PriceUnavailable as exc:
+            warnings.append(
+                f"No se pudo actualizar hoy el cambio {currency}/{account_currency} desde Yahoo; "
+                f"se conserva el último cambio disponible. {exc}"
+            )
+            continue
+        available_fx = {day: rate for day, rate in fx_closes.items() if day <= end}
+        if not available_fx:
+            continue
+        latest_rate = available_fx[max(available_fx)]
+        for ticker in refresh_open_tickers.intersection(price_data):
+            if price_data[ticker]["currency"] == currency:
+                price_data[ticker]["fx"][end] = latest_rate
 
     cfd_contract_sizes, cfd_margin_rates = _infer_cfd_metrics(
         cfd_positions_by_ticker,

@@ -7,7 +7,8 @@ import pytest
 from conftest import make_export
 
 from xtb_capital.capital import compute_capital
-from xtb_capital.prices import FakeProvider, PriceService
+from xtb_capital.prices import DailyCloses, FakeProvider, PriceService
+from xtb_capital.xtb import Position, XTBExport
 
 
 def test_daily_capital_math(fake_price_service):
@@ -89,6 +90,43 @@ def test_holdings_valued_at_day_close(fake_price_service):
     # 1/3 SAN=10, sigue 10 acciones (no vendida hasta 1/5)
     assert days[date(2024, 1, 3)].holdings_value == pytest.approx(100.0)
     assert days[date(2024, 1, 3)].total == pytest.approx(949.0 + 100.0)
+
+
+def test_open_positions_use_fresh_yahoo_daily_price():
+    today = date.today()
+    now = datetime.combine(today, datetime.min.time())
+
+    class IntradayProvider(FakeProvider):
+        name = "yahoo"
+
+        def __init__(self):
+            super().__init__({"ASML.AS": {today: 1235.0}}, currency="EUR")
+            self.latest_requests = []
+
+        def fetch_latest(self, symbol, day):
+            self.latest_requests.append((symbol, day))
+            return DailyCloses(symbol, {day: 1322.6}, currency="EUR")
+
+    provider = IntradayProvider()
+    service = PriceService(provider, account_currency="EUR")
+    export = XTBExport(
+        open_positions=[
+            Position(
+                ticker="ASML.NL",
+                direction="BUY",
+                volume=1.0,
+                open_time=now,
+                open_price=1235.0,
+                category="STD",
+            )
+        ],
+        open_positions_as_of=now,
+    )
+
+    result = compute_capital(export, service, start=today, end=today)
+
+    assert provider.latest_requests == [("ASML.AS", today)]
+    assert result.days[0].positions[0].price == pytest.approx(1322.6)
 
 
 def test_weekend_uses_last_close(fake_price_service):

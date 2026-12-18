@@ -1,7 +1,8 @@
+import { HttpErrorResponse } from '@angular/common/http';
 import { Component, computed, ElementRef, inject, signal, ViewChild } from '@angular/core';
 import { CapitalChartComponent } from './capital-chart.component';
 import { CapitalService } from './capital.service';
-import { FileService, XtbFile } from './file.service';
+import { FileService, SymbolMapping, XtbFile } from './file.service';
 import { computeFilteredSummary } from './filtered-summary';
 import { CapitalData, FilteredSummary, Manifest, PositionSnapshot } from './models';
 import { APP_BUILD_TIMESTAMP } from './build-info.generated';
@@ -37,6 +38,12 @@ export class App {
   readonly fileMsg = signal<string | null>(null);
   readonly fileBusy = signal<boolean>(false);
   readonly showFiles = signal<boolean>(false);
+  readonly symbolMappings = signal<SymbolMapping[]>([]);
+  readonly symbolMapFile = signal<string>('');
+  readonly symbolMapMessage = signal<string | null>(null);
+  readonly symbolMapLoading = signal<boolean>(false);
+  readonly symbolMapBusy = signal<boolean>(false);
+  readonly showSymbolMappings = signal<boolean>(false);
 
   readonly manifest = signal<Manifest | null>(null);
   readonly data = signal<CapitalData | null>(null);
@@ -75,7 +82,18 @@ export class App {
   });
 
   /** Resumen recalculado para el rango filtrado (beneficios/pérdidas en ese tiempo). */
-  readonly summary = computed<FilteredSummary>(() => computeFilteredSummary(this.filtered(), this.currency()));
+  readonly summary = computed<FilteredSummary>(() => {
+    const window = this.filtered();
+    const firstDate = window[0]?.date;
+    let previousDayTotal = 0;
+    if (firstDate) {
+      for (const day of this.data()?.days ?? []) {
+        if (day.date >= firstDate) break;
+        previousDayTotal = day.total;
+      }
+    }
+    return computeFilteredSummary(window, this.currency(), previousDayTotal);
+  });
   readonly dailyVariations = computed(() => {
     const days = this.data()?.days ?? [];
     const variations = new Map<string, DailyVariation>();
@@ -154,6 +172,95 @@ export class App {
   constructor() {
     this.loadManifest();
     this.reloadFiles();
+    this.reloadSymbolMappings();
+  }
+
+  reloadSymbolMappings(): void {
+    this.symbolMapLoading.set(true);
+    this.symbolMapMessage.set(null);
+    this.filesSvc.symbolMappings().subscribe({
+      next: (r) => {
+        this.symbolMapLoading.set(false);
+        if (r.ok) {
+          this.symbolMappings.set(this.withCurrentSymbols(r.mappings ?? []));
+          this.symbolMapFile.set(r.file ?? '');
+        } else {
+          this.symbolMapMessage.set('No se pudieron cargar las equivalencias.');
+        }
+      },
+      error: (e: unknown) => {
+        this.symbolMapLoading.set(false);
+        this.symbolMapMessage.set('No se pudieron cargar las equivalencias: ' + this.describeError(e));
+      },
+    });
+  }
+
+  private withCurrentSymbols(mappings: SymbolMapping[]): SymbolMapping[] {
+    const byTicker = new Map<string, SymbolMapping>();
+    for (const mapping of mappings) {
+      byTicker.set(mapping.ticker.trim().toUpperCase(), mapping);
+    }
+    for (const resolved of this.resolvedSymbols()) {
+      const ticker = resolved.xtb_ticker.trim();
+      const key = ticker.toUpperCase();
+      if (ticker && resolved.symbol_used && !byTicker.has(key)) {
+        byTicker.set(key, { ticker, symbol: resolved.symbol_used });
+      }
+    }
+    return [...byTicker.values()].sort((a, b) => a.ticker.localeCompare(b.ticker));
+  }
+
+  addSymbolMapping(): void {
+    this.symbolMappings.update((mappings) => [...mappings, { ticker: '', symbol: '' }]);
+  }
+
+  updateSymbolMapping(index: number, field: 'ticker' | 'symbol', value: string): void {
+    this.symbolMappings.update((mappings) =>
+      mappings.map((mapping, currentIndex) =>
+        currentIndex === index ? { ...mapping, [field]: value } : mapping,
+      ),
+    );
+  }
+
+  removeSymbolMapping(index: number): void {
+    this.symbolMappings.update((mappings) => mappings.filter((_, currentIndex) => currentIndex !== index));
+  }
+
+  saveSymbolMappings(): void {
+    this.symbolMapBusy.set(true);
+    this.symbolMapMessage.set('Guardando equivalencias y regenerando datos…');
+    this.filesSvc.saveSymbolMappings(this.symbolMappings()).subscribe({
+      next: (r) => {
+        this.symbolMapBusy.set(false);
+        if (!r.ok) {
+          this.symbolMapMessage.set('No se pudieron guardar las equivalencias.');
+          return;
+        }
+        this.symbolMappings.set(r.mappings ?? []);
+        this.symbolMapFile.set(r.file ?? this.symbolMapFile());
+        if (!r.regenerated?.ok) {
+          const detail = r.regenerated?.stderr || r.regenerated?.error;
+          this.symbolMapMessage.set(
+            'Equivalencias guardadas, pero falló la regeneración. ' + (detail ?? 'Revisa el servidor.'),
+          );
+          return;
+        }
+        this.symbolMapMessage.set('Equivalencias guardadas y datos regenerados.');
+        this.loadManifest();
+      },
+      error: (e: unknown) => {
+        this.symbolMapBusy.set(false);
+        this.symbolMapMessage.set('No se pudieron guardar las equivalencias: ' + this.describeError(e));
+      },
+    });
+  }
+
+  private describeError(error: unknown): string {
+    if (error instanceof HttpErrorResponse) {
+      const apiError = error.error?.error;
+      return typeof apiError === 'string' ? apiError : error.message;
+    }
+    return String(error);
   }
 
   loadManifest(): void {
@@ -251,6 +358,7 @@ export class App {
     this.svc.loadData(json).subscribe({
       next: (d) => {
         this.data.set(d);
+        this.symbolMappings.update((mappings) => this.withCurrentSymbols(mappings));
         // rango inicial = todo
         this.fromDate.set(d.days[0]?.date ?? '');
         this.toDate.set(d.days[d.days.length - 1]?.date ?? '');

@@ -112,9 +112,28 @@ class YahooProvider:
         # Pedimos un margen extra al principio para poder rellenar hacia delante.
         period1 = int(datetime(start.year, start.month, start.day, tzinfo=timezone.utc).timestamp()) - 14 * 86400
         period2 = int(datetime(end.year, end.month, end.day, tzinfo=timezone.utc).timestamp()) + 2 * 86400
-        url = f"{self.base_url}{_url_quote(symbol)}"
         params = {"period1": period1, "period2": period2, "interval": "1d", "events": "history"}
+        return self._fetch_chart(symbol, params)
 
+    def fetch_latest(self, symbol: str, day: date) -> DailyCloses:
+        """Pide velas diarias recientes y devuelve la más reciente."""
+        start = day - timedelta(days=2)
+        period1 = int(datetime(start.year, start.month, start.day, tzinfo=timezone.utc).timestamp())
+        period2 = int(datetime(day.year, day.month, day.day, tzinfo=timezone.utc).timestamp()) + 86400
+        params = {"period1": period1, "period2": period2, "interval": "1d", "events": "history"}
+        result = self._fetch_chart(symbol, params)
+        if not result.closes:
+            return result
+        latest_day = max(result.closes)
+        return DailyCloses(
+            symbol=result.symbol,
+            closes={latest_day: result.closes[latest_day]},
+            currency=result.currency,
+            warnings=result.warnings,
+        )
+
+    def _fetch_chart(self, symbol: str, params: dict[str, int | str]) -> DailyCloses:
+        url = f"{self.base_url}{_url_quote(symbol)}"
         last_exc: Exception | None = None
         for attempt in range(self.max_retries):
             try:
@@ -163,14 +182,18 @@ class YahooProvider:
         # Usamos 'close' (precio de cierre sin ajustar) y NO 'adjclose',
         # porque los dividendos se contabilizan aparte como efectivo.
         closes: dict[date, float] = {}
+        timestamps_by_day: dict[date, int] = {}
         for t, c in zip(timestamps, closes_raw):
             if c is None:
                 continue
             try:
-                day = datetime.fromtimestamp(int(t), timezone.utc).astimezone(tz).date()
+                timestamp = int(t)
+                day = datetime.fromtimestamp(timestamp, timezone.utc).astimezone(tz).date()
             except (ValueError, OverflowError, OSError):
                 continue
-            closes[day] = float(c)
+            if timestamp >= timestamps_by_day.get(day, 0):
+                timestamps_by_day[day] = timestamp
+                closes[day] = float(c)
 
         warnings: list[str] = []
         if not closes:
@@ -574,6 +597,61 @@ class PriceService:
         self._resolved[key] = resolved
         return resolved
 
+    def refresh_latest_close(self, xtb_ticker: str, start: date, end: date) -> ResolvedPrices:
+        """Actualiza el último precio Yahoo tras resolver el ticker en la primera pasada."""
+        key = f"{xtb_ticker}|{start}|{end}"
+        resolved = self.ticker_closes(xtb_ticker, start, end)
+        latest = self._refresh_latest_symbol(resolved.symbol_used, end)
+        closes = dict(resolved.closes)
+        closes.update(latest.closes)
+        updated = ResolvedPrices(
+            xtb_ticker=resolved.xtb_ticker,
+            symbol_used=resolved.symbol_used,
+            instrument_currency=(resolved.instrument_currency or latest.currency or self.account_currency).upper(),
+            closes=closes,
+            warnings=[*resolved.warnings, *latest.warnings],
+        )
+        self._resolved[key] = updated
+        self._mem_cache[f"{resolved.symbol_used}|{start}|{end}"] = DailyCloses(
+            symbol=latest.symbol,
+            closes=closes,
+            currency=latest.currency or resolved.instrument_currency,
+            warnings=list(updated.warnings),
+        )
+        self.warnings.extend(latest.warnings)
+        return updated
+
+    def refresh_latest_fx(self, from_ccy: str, to_ccy: str, day: date) -> dict[date, float]:
+        from_ccy = (from_ccy or to_ccy).upper()
+        to_ccy = (to_ccy or from_ccy).upper()
+        if from_ccy == to_ccy:
+            return {}
+        pair = f"{from_ccy}{to_ccy}=X"
+        return self._refresh_latest_symbol(pair, day).closes
+
+    def _refresh_latest_symbol(self, symbol: str, day: date) -> DailyCloses:
+        fetch_latest = getattr(self.provider, "fetch_latest", None)
+        if not callable(fetch_latest):
+            raise PriceUnavailable(f"El proveedor '{self.provider.name}' no admite actualización de cotizaciones.")
+        fetched = fetch_latest(symbol, day)
+        closes = {d: value for d, value in fetched.closes.items() if d <= day}
+        if not closes:
+            raise PriceUnavailable(f"Yahoo no devolvió una cotización reciente para '{symbol}'.")
+
+        cache_file = self._cache_path(symbol) if self.use_cache else None
+        cached = self._load_cache(cache_file) if cache_file else None
+        merged_closes = dict(cached.closes) if cached else {}
+        merged_closes.update(closes)
+        merged = DailyCloses(
+            symbol=fetched.symbol or (cached.symbol if cached else symbol),
+            closes=merged_closes,
+            currency=fetched.currency or (cached.currency if cached else None),
+            warnings=list(fetched.warnings),
+        )
+        if cache_file is not None:
+            self._save_cache(cache_file, merged)
+        return merged
+
     def fx_rates(self, from_ccy: str, to_ccy: str, start: date, end: date) -> tuple[dict[date, float], list[str]]:
         """Tipo de cambio diario de cierre ``from_ccy``->``to_ccy``.
 
@@ -668,11 +746,14 @@ class PriceService:
 
 
 def _covers(dc: DailyCloses, start: date, end: date) -> bool:
-    """¿La serie cacheada probablemente cubre [start, end]?"""
+    """¿La serie cacheada cubre el rango hasta el último día laborable esperado?"""
     if not dc.closes:
         return False
     days = sorted(dc.closes)
-    # La caché se guarda con el rango completo descargado; si el primer día
-    # es <= start+14 y hay datos hasta el final, consideramos que cubre.
-    return days[0] <= start and days[-1] >= end - timedelta(days=14)
+    expected_last_day = end
+    while expected_last_day.weekday() >= 5:
+        expected_last_day -= timedelta(days=1)
+    # No se modelan festivos bursátiles: si falta un cierre de día laborable,
+    # volvemos a consultar al proveedor en vez de asumir que la caché está al día.
+    return days[0] <= start and days[-1] >= expected_last_day
 

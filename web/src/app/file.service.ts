@@ -21,6 +21,20 @@ export interface FileOpResult {
   error?: string;
 }
 
+export interface SymbolMapping {
+  ticker: string;
+  symbol: string;
+  currency?: string;
+}
+
+export interface SymbolMappingsResult {
+  ok: boolean;
+  file?: string;
+  mappings?: SymbolMapping[];
+  regenerated?: { ok: boolean; stderr?: string; stdout?: string; error?: string };
+  error?: string;
+}
+
 @Injectable({ providedIn: 'root' })
 export class FileService {
   private readonly http = inject(HttpClient);
@@ -42,5 +56,13 @@ export class FileService {
 
   regenerate(): Observable<{ ok: boolean; stderr?: string; stdout?: string }> {
     return this.http.post<{ ok: boolean; stderr?: string; stdout?: string }>('api/regenerate', {});
+  }
+
+  symbolMappings(): Observable<SymbolMappingsResult> {
+    return this.http.get<SymbolMappingsResult>('api/symbol-mappings');
+  }
+
+  saveSymbolMappings(mappings: SymbolMapping[]): Observable<SymbolMappingsResult> {
+    return this.http.put<SymbolMappingsResult>('api/symbol-mappings', { mappings });
   }
 }

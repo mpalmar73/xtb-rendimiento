@@ -29,8 +29,10 @@ build único. Variables: HOST, PORT, XTB_DIR, NO_REGEN_ON_CHANGE=1.
 from __future__ import annotations
 
 import os
+import csv
 import subprocess
 import sys
+import tempfile
 from datetime import datetime
 from pathlib import Path
 
@@ -40,6 +42,7 @@ from werkzeug.utils import secure_filename
 
 ROOT = Path(__file__).resolve().parent
 XTB_DIR = Path(os.environ.get("XTB_DIR", ROOT / "xtb")).resolve()
+SYMBOL_MAP_FILE = Path(os.environ.get("SYMBOL_MAP_FILE", ROOT / "symbol_map.csv")).resolve()
 WEB_DIST = ROOT / "web" / "dist" / "web"
 WEB_PUBLIC = ROOT / "web" / "public"
 DATA_DIR = WEB_PUBLIC / "data"                 # web/public/data
@@ -47,6 +50,8 @@ REGENERATE = ROOT / "scripts" / "regenerate.py"
 ALLOWED_EXT = {".xlsx"}
 
 sys.path.insert(0, str(ROOT / "src"))
+from xtb_capital.textutils import normalize_text  # noqa: E402
+
 try:
     from xtb_capital.combined import infer_account_currency  # noqa: E402
 except Exception:  # noqa: BLE001
@@ -115,7 +120,7 @@ def run_regenerate() -> dict:
         return {"ok": False, "error": f"No se encuentra {REGENERATE}"}
     try:
         proc = subprocess.run(
-            [sys.executable, str(REGENERATE)],
+            [sys.executable, str(REGENERATE), "--end", "today", "--symbol-map", str(SYMBOL_MAP_FILE)],
             cwd=str(ROOT), capture_output=True, text=True, timeout=600,
         )
     except subprocess.TimeoutExpired:
@@ -138,6 +143,94 @@ def _maybe_regen() -> dict | None:
     return None
 
 
+def read_symbol_mappings() -> list[dict[str, str]]:
+    """Lee las equivalencias existentes, aceptando las cabeceras históricas."""
+    if not SYMBOL_MAP_FILE.exists():
+        return []
+    with SYMBOL_MAP_FILE.open("r", encoding="utf-8-sig", newline="") as file:
+        reader = csv.DictReader(file)
+        columns = {normalize_text(name): name for name in reader.fieldnames or []}
+        ticker_col = columns.get("ticker") or columns.get("xtb ticker") or columns.get("simbolo")
+        symbol_col = (
+            columns.get("symbol") or columns.get("provider symbol") or columns.get("yahoo")
+            or columns.get("mapped symbol") or columns.get("mapping")
+        )
+        currency_col = columns.get("currency") or columns.get("moneda")
+        if ticker_col is None:
+            raise ValueError("El CSV de equivalencias debe tener una columna ticker.")
+
+        mappings = []
+        for row in reader:
+            ticker = (row.get(ticker_col) or "").strip()
+            if not ticker:
+                continue
+            symbol = (row.get(symbol_col) or "").strip() if symbol_col else ""
+            mapping = {"ticker": ticker, "symbol": symbol or ticker}
+            currency = (row.get(currency_col) or "").strip() if currency_col else ""
+            if currency:
+                mapping["currency"] = currency
+            mappings.append(mapping)
+        return mappings
+
+
+def validate_symbol_mappings(value: object) -> list[dict[str, str]]:
+    if not isinstance(value, list):
+        raise ValueError("Se esperaba una lista de equivalencias.")
+    mappings: list[dict[str, str]] = []
+    seen: set[str] = set()
+    for index, item in enumerate(value, start=1):
+        if not isinstance(item, dict):
+            raise ValueError(f"La equivalencia {index} no es válida.")
+        ticker = item.get("ticker")
+        symbol = item.get("symbol")
+        if not isinstance(ticker, str) or not isinstance(symbol, str):
+            raise ValueError(f"La equivalencia {index} necesita ticker XTB y símbolo Yahoo.")
+        ticker = ticker.strip()
+        symbol = symbol.strip()
+        if not ticker or not symbol:
+            raise ValueError(f"Completa el ticker XTB y el símbolo Yahoo de la fila {index}.")
+        if len(ticker) > 100 or len(symbol) > 100 or any(ord(char) < 32 for char in ticker + symbol):
+            raise ValueError(f"El ticker y el símbolo de la fila {index} no pueden exceder 100 caracteres.")
+        key = ticker.upper()
+        if key in seen:
+            raise ValueError(f"El ticker XTB '{ticker}' está repetido.")
+        seen.add(key)
+        mapping = {"ticker": ticker, "symbol": symbol}
+        currency = item.get("currency")
+        if currency is not None:
+            if not isinstance(currency, str):
+                raise ValueError(f"La moneda de la fila {index} no es válida.")
+            if currency.strip():
+                mapping["currency"] = currency.strip().upper()
+        mappings.append(mapping)
+    return mappings
+
+
+def write_symbol_mappings(mappings: list[dict[str, str]]) -> None:
+    """Guarda el mapa de forma atómica para evitar dejar un CSV parcial."""
+    SYMBOL_MAP_FILE.parent.mkdir(parents=True, exist_ok=True)
+    temporary_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            "w", encoding="utf-8", newline="", dir=SYMBOL_MAP_FILE.parent,
+            prefix=f".{SYMBOL_MAP_FILE.name}.", suffix=".tmp", delete=False,
+        ) as file:
+            temporary_path = Path(file.name)
+            writer = csv.DictWriter(file, fieldnames=["ticker", "symbol", "currency"])
+            writer.writeheader()
+            for mapping in mappings:
+                writer.writerow({
+                    "ticker": mapping["ticker"],
+                    "symbol": mapping["symbol"],
+                    "currency": mapping.get("currency", ""),
+                })
+        os.replace(temporary_path, SYMBOL_MAP_FILE)
+    except OSError:
+        if temporary_path is not None:
+            temporary_path.unlink(missing_ok=True)
+        raise
+
+
 # --------------------------------------------------------------------------- #
 # API
 # --------------------------------------------------------------------------- #
@@ -152,6 +245,36 @@ def health():
 @app.get("/api/files")
 def api_list_files():
     return jsonify({"xtb_dir": str(XTB_DIR), "files": list_xtb_files()})
+
+
+@app.get("/api/symbol-mappings")
+def api_get_symbol_mappings():
+    try:
+        mappings = read_symbol_mappings()
+    except (OSError, csv.Error, ValueError) as exc:
+        return jsonify({"ok": False, "error": f"No se pudieron leer las equivalencias: {exc}"}), 500
+    return jsonify({"ok": True, "file": str(SYMBOL_MAP_FILE), "mappings": mappings})
+
+
+@app.put("/api/symbol-mappings")
+def api_save_symbol_mappings():
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict) or "mappings" not in payload:
+        return jsonify({"ok": False, "error": "El cuerpo debe contener la lista 'mappings'."}), 400
+    try:
+        mappings = validate_symbol_mappings(payload["mappings"])
+    except ValueError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 400
+    try:
+        write_symbol_mappings(mappings)
+    except OSError as exc:
+        return jsonify({"ok": False, "error": f"No se pudieron guardar las equivalencias: {exc}"}), 500
+    return jsonify({
+        "ok": True,
+        "file": str(SYMBOL_MAP_FILE),
+        "mappings": mappings,
+        "regenerated": run_regenerate(),
+    })
 
 
 @app.post("/api/files/upload")

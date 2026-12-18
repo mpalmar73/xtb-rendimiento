@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Callable
 
 from .capital import CapitalResult, DayCapital, _build_summary, compute_capital
-from .prices import PriceService
+from .prices import PriceService, PriceUnavailable
 from .xtb import CashOperation, XTBExport, load_xtb
 
 __all__ = ["compute_combined_capital", "infer_account_currency"]
@@ -139,7 +139,16 @@ def compute_combined_capital(
         if acc_ccy == combined_currency:
             fx_series = {d: 1.0 for d in days}
         else:
-            raw_fx, _ = svc.fx_rates(acc_ccy, combined_currency, g_start, g_end)
+            raw_fx, fx_warnings = svc.fx_rates(acc_ccy, combined_currency, g_start, g_end)
+            merged_warnings.extend(fx_warnings)
+            if g_end == date.today() and svc.provider.name == "yahoo":
+                try:
+                    raw_fx.update(svc.refresh_latest_fx(acc_ccy, combined_currency, g_end))
+                except PriceUnavailable as exc:
+                    merged_warnings.append(
+                        f"No se pudo actualizar hoy el cambio {acc_ccy}/{combined_currency} desde Yahoo; "
+                        f"se conserva el último cambio disponible. {exc}"
+                    )
             fx_series = _forward_fill(raw_fx, days, 1.0)
 
         sub_by_day = {d.day: d for d in sub.days}

@@ -4,15 +4,19 @@ import { DayCapital, FilteredSummary } from './models';
  * Recalcula el resumen para un rango de fechas filtrado, con la misma
  * convención que el backend Python (fin de día):
  *
- *   capital_inicial = total del primer día del rango
+ *   capital_inicial = total del día anterior al primer día del rango
  *   capital_final   = total del último día
  *   cambio          = capital_final - capital_inicial
  *   resultado_sin_aportaciones = cambio - inflows externos EN el rango (d1 < x <= d2)
- *      donde inflows = aportaciones + retiradas + traspasos
+ *      donde inflows = aportaciones + retiradas + traspasos, incluido el primer día
  *
- * `all` se usa para mantener el orden global; `window` es el subconjunto filtrado.
+ * Si no hay datos anteriores al rango, el capital inicial es cero.
  */
-export function computeFilteredSummary(window: DayCapital[], currency = 'EUR'): FilteredSummary {
+export function computeFilteredSummary(
+  window: DayCapital[],
+  currency = 'EUR',
+  previousDayTotal = 0,
+): FilteredSummary {
   if (window.length === 0) {
     return {
       start_date: '', end_date: '', n_days: 0, capital_inicial: 0, capital_final: 0,
@@ -26,7 +30,7 @@ export function computeFilteredSummary(window: DayCapital[], currency = 'EUR'): 
   const sorted = [...window].sort((a, b) => a.date.localeCompare(b.date));
   const first = sorted[0];
   const last = sorted[sorted.length - 1];
-  const capital_inicial = first.total;
+  const capital_inicial = previousDayTotal;
   const capital_final = last.total;
   const cambio = capital_final - capital_inicial;
   const rentabilidad = Math.abs(capital_inicial) > 1e-9 ? cambio / capital_inicial : null;
@@ -36,7 +40,7 @@ export function computeFilteredSummary(window: DayCapital[], currency = 'EUR'): 
   // inflows que afectan al cambio: excluimos el primer día (ya está en capital_inicial)
   let pnl_net_inflows = 0;
 
-  sorted.forEach((d, i) => {
+  sorted.forEach((d) => {
     aportaciones += d.deposits;
     retiradas += d.withdrawals;       // negativo en XTB
     traspasos += d.transfers;
@@ -46,11 +50,11 @@ export function computeFilteredSummary(window: DayCapital[], currency = 'EUR'): 
     dividendos += d.dividends;
     intereses += d.interest;
     impuestos += d.taxes;
-    if (i > 0) pnl_net_inflows += d.net_inflow; // d1 < x <= d2
+    pnl_net_inflows += d.net_inflow;
   });
 
   // máxima caída dentro del rango
-  let peak = -Infinity, max_dd = 0;
+  let peak = capital_inicial, max_dd = 0;
   const totals = sorted.map((d) => d.total);
   for (const t of totals) {
     peak = Math.max(peak, t);

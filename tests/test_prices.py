@@ -1,14 +1,17 @@
 from __future__ import annotations
 
-from datetime import date
+import json
+from datetime import date, datetime, timedelta, timezone
 
 import pytest
 
 from xtb_capital.prices import (
     CsvProvider,
+    DailyCloses,
     FakeProvider,
     PriceService,
     SymbolMapping,
+    YahooProvider,
     load_symbol_map,
     symbol_candidates,
 )
@@ -68,6 +71,90 @@ def test_resolution_prefers_mapping():
     svc = PriceService(FakeProvider(data, currency="EUR"), account_currency="EUR", symbol_map=smap)
     resolved = svc.ticker_closes("SAN", date(2024, 1, 1), date(2024, 1, 3))
     assert resolved.symbol_used == "SAN.MC"
+
+
+def test_cache_refetches_when_latest_business_day_close_is_missing(tmp_path):
+    end = date(2026, 12, 18)
+    cache_file = tmp_path / "fake" / "ASML.AS.json"
+    cache_file.parent.mkdir(parents=True)
+    cache_file.write_text(json.dumps({
+        "symbol": "ASML.AS",
+        "currency": "EUR",
+        "closes": {(end - timedelta(days=1)).isoformat(): 1299.0},
+    }), encoding="utf-8")
+    provider = FakeProvider({"ASML.AS": {end: 1322.6}}, currency="EUR")
+    service = PriceService(
+        provider,
+        account_currency="EUR",
+        cache_dir=tmp_path,
+        symbol_map={"ASML.NL": SymbolMapping(symbol="ASML.AS")},
+    )
+
+    resolved = service.ticker_closes("ASML.NL", end, end)
+
+    assert resolved.closes[end] == pytest.approx(1322.6)
+
+
+def test_refresh_latest_close_uses_provider_current_daily_value(tmp_path):
+    day = date(2026, 12, 18)
+
+    class DailyProvider(FakeProvider):
+        name = "yahoo"
+
+        def __init__(self):
+            super().__init__({"ASML.AS": {day: 1235.0}}, currency="EUR")
+            self.latest_requests = []
+
+        def fetch_latest(self, symbol, requested_day):
+            self.latest_requests.append((symbol, requested_day))
+            return DailyCloses(symbol, {requested_day: 1322.6}, currency="EUR")
+
+    provider = DailyProvider()
+    service = PriceService(
+        provider,
+        account_currency="EUR",
+        cache_dir=tmp_path,
+        symbol_map={"ASML.NL": SymbolMapping(symbol="ASML.AS")},
+    )
+
+    resolved = service.refresh_latest_close("ASML.NL", day, day)
+
+    assert provider.latest_requests == [("ASML.AS", day)]
+    assert resolved.closes[day] == pytest.approx(1322.6)
+    cached = json.loads((tmp_path / "yahoo" / "ASML.AS.json").read_text(encoding="utf-8"))
+    assert cached["closes"][day.isoformat()] == pytest.approx(1322.6)
+
+
+def test_yahoo_fetch_latest_requests_daily_data_and_uses_latest_bar():
+    day = date(2026, 12, 18)
+    timestamps = [int(datetime(2026, 12, 18, 0, tzinfo=timezone.utc).timestamp())]
+    payload = {"chart": {"result": [{
+        "meta": {"symbol": "ASML.AS", "currency": "EUR", "exchangeTimezoneName": "Europe/Amsterdam"},
+        "timestamp": timestamps,
+        "indicators": {"quote": [{"close": [1322.6]}]},
+    }]}}
+
+    class Response:
+        status_code = 200
+
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return payload
+
+    class Session:
+        params = None
+
+        def get(self, url, *, params, timeout):
+            self.params = params
+            return Response()
+
+    session = Session()
+    closes = YahooProvider(session=session).fetch_latest("ASML.AS", day)
+
+    assert session.params["interval"] == "1d"
+    assert closes.closes == {day: pytest.approx(1322.6)}
 
 
 def test_no_prices_produces_warning():

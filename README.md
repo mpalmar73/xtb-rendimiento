@@ -224,6 +224,11 @@ Flags: `--no-json`, `--no-html`, `--json-dir`. `web/public/data/` en `.gitignore
 **Regenerar al actualizar XTB**: vuelve a `python scripts/regenerate.py`
 (o `--watch`); Angular recarga el JSON (recarga la página / `ng serve`
 refresca assets). Ver también skill `@xtb-regenerate`.
+En el servidor web, **Regenerar datos** procesa hasta hoy y, después de cargar
+el historial/cache, consulta a Yahoo la vela diaria más reciente de cada ticker
+que siga abierto hoy (y el FX necesario); si la sesión sigue abierta, Yahoo
+devuelve el valor actual de esa vela. Los días sin sesión usan el último cierre
+real disponible.
 
 ### Servidor único (Angular + backend + gestión de ficheros)
 
@@ -244,6 +249,10 @@ En la propia página, sección **«Mantenimiento de ficheros XTB»**:
 - **🔄 Regenerar datos** (`POST /api/regenerate`). 
 - Lista (`GET /api/files`).
 
+La sección plegable **«Equivalencias de tickers XTB → Yahoo Finance»** permite
+añadir y guardar manualmente símbolos. Al guardar, la aplicación actualiza el
+CSV persistente y regenera los datos con esas equivalencias.
+
 **Cada subida/borrado ejecuta `scripts/regenerate.py`** (`subprocess`, cwd=raíz;
 XTB→`web/public/data/*.json` + HTML). Desactivar con `NO_REGEN_ON_CHANGE=1`.
 La app sirve `/data/<json>`. La app Angular se sirve en `/`. 
@@ -252,6 +261,8 @@ API:
 ```
 GET    /api/health
 GET    /api/files
+GET    /api/symbol-mappings
+PUT    /api/symbol-mappings     # JSON: {"mappings":[{"ticker":"SAN","symbol":"SAN.MC"}]}
 POST   /api/files/upload        # form-data file[,subdir]
 DELETE /api/files/<rel>
 POST   /api/regenerate
@@ -259,13 +270,15 @@ GET    /api/manifest
 GET    /data/<name>
 GET    /<path...>               # Angular (fallback index.html)
 ```
-Config por entorno: `HOST`, `PORT`, `XTB_DIR`, `NO_REGEN_ON_CHANGE`.
+Config por entorno: `HOST`, `PORT`, `XTB_DIR`, `SYMBOL_MAP_FILE`,
+`NO_REGEN_ON_CHANGE`.
 
 ### Docker / Portainer
 
 El `Dockerfile` compila Angular y crea una imagen que ejecuta `server.py`.
 `compose.yaml` está preparado para desplegarse como Stack en Portainer y
-mantiene los Excel, los JSON generados y la caché en volúmenes persistentes.
+mantiene los Excel, los JSON generados, la caché y las equivalencias de símbolos
+en volúmenes persistentes (`xtb-symbol-map`, montado en `/app/config`).
 
 - En Portainer: **Stacks → Add stack → Repository**, selecciona este
   repositorio y usa `compose.yaml` como archivo de Compose.

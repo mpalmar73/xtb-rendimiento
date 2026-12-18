@@ -10,12 +10,15 @@ services:
     environment:
       HOST: 0.0.0.0
       PORT: 5000
+      SYMBOL_MAP_FILE: /app/config/symbol_map.csv
     volumes:
       - xtb-data:/app/xtb
       - xtb-generated-data:/app/web/public/data
       - xtb-prices-cache:/app/.prices-cache
+      - xtb-symbol-map:/app/config
 
 volumes:
   xtb-data:
   xtb-generated-data:
   xtb-prices-cache:
+  xtb-symbol-map:
