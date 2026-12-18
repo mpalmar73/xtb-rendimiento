@@ -31,6 +31,7 @@ from .xtb import CashOperation, OperationKind, Position, XTBExport, build_holdin
 __all__ = [
     "DayCapital",
     "DailyMovement",
+    "DailyOpenPosition",
     "PositionSnapshot",
     "CapitalSummary",
     "CapitalResult",
@@ -68,6 +69,7 @@ class DailyMovement:
     comment: str = ""
     operation_id: str = ""
     account: str | None = None
+    raw: dict[str, Any] = field(default_factory=dict)
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -82,6 +84,50 @@ class DailyMovement:
             "price_currency": self.price_currency,
             "comment": self.comment,
             "operation_id": self.operation_id,
+            "account": self.account,
+            "raw": self.raw,
+        }
+
+
+@dataclass
+class DailyOpenPosition:
+    ticker: str
+    open_time: datetime
+    close_time: datetime | None
+    ticker_open_value: float | None
+    ticker_close_value: float | None
+    units: float
+    asset_type: str
+    operation: str
+    currency: str
+    valuation_currency: str
+    fx_rate: float
+    position_value: float
+    notional_value: float | None
+    margin_used: float | None
+    position_id: str
+    raw: dict[str, Any] = field(default_factory=dict)
+    account: str | None = None
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "raw": self.raw,
+            "ticker": self.ticker,
+            "openDate": self.open_time.isoformat(timespec="seconds"),
+            "closeDate": None if self.close_time is None else self.close_time.isoformat(timespec="seconds"),
+            "tickerOpenValue": None if self.ticker_open_value is None else round(self.ticker_open_value, 6),
+            "tickerCloseValue": None if self.ticker_close_value is None else round(self.ticker_close_value, 6),
+            "units": round(self.units, 8),
+            "type": self.asset_type,
+            "operation": self.operation,
+            "currency": self.currency,
+            "valuationCurrency": self.valuation_currency,
+            "fxRate": round(self.fx_rate, 8),
+            "positionValue": round(self.position_value, 2),
+            "unrealizedProfit": round(self.position_value, 2) if self.asset_type == "CFD" else None,
+            "notionalValue": None if self.notional_value is None else round(self.notional_value, 2),
+            "marginUsed": None if self.margin_used is None else round(self.margin_used, 2),
+            "positionId": self.position_id,
             "account": self.account,
         }
 
@@ -107,9 +153,15 @@ class DayCapital:
     interest: float = 0.0
     taxes: float = 0.0
     movements: list[DailyMovement] = field(default_factory=list)
+    cash_movements: list[DailyMovement] = field(default_factory=list)
+    opens: list[DailyOpenPosition] = field(default_factory=list)
 
     def as_dict(self) -> dict[str, Any]:
         return {
+            "day": self.day.isoformat(),
+            "cashMovement": [movement.as_dict() for movement in self.cash_movements],
+            "opens": [position.as_dict() for position in self.opens],
+            "totalValue": round(self.total, 2),
             "date": self.day.isoformat(),
             "cash": round(self.cash, 2),
             "holdings_value": round(self.holdings_value, 2),
@@ -327,6 +379,24 @@ def compute_capital(
     movements_by_day = _build_day_movements(
         export, cash_ops, account_currency, price_data, start, end,
     )
+    cash_movements_by_day: dict[date, list[DailyMovement]] = {}
+    for operation in cash_ops:
+        if not start <= operation.date <= end:
+            continue
+        cash_movements_by_day.setdefault(operation.date, []).append(DailyMovement(
+            timestamp=operation.timestamp,
+            kind=operation.kind,
+            description=operation.raw_type or operation.kind,
+            amount=operation.amount,
+            currency=account_currency,
+            ticker=operation.ticker,
+            volume=operation.volume,
+            price=operation.price,
+            price_currency=price_data.get(operation.ticker, {}).get("currency", account_currency),
+            comment=operation.comment,
+            operation_id=operation.op_id,
+            raw=operation.raw,
+        ))
 
     # --- Recorrido día a día ------------------------------------------- #
     cash = 0.0
@@ -378,14 +448,15 @@ def compute_capital(
 
         # valoración
         positions: list[PositionSnapshot] = []
+        opens: list[DailyOpenPosition] = []
         holdings_value = 0.0
         for t in tickers:
+            pdata = price_data[t]
+            price = pdata["prices"].get(d)
+            fx = pdata["fx"].get(d, 1.0) or 1.0
             if t in cfd_positions_by_ticker:
-                pdata = price_data[t]
                 for position_index, position in enumerate(cfd_positions_by_ticker[t]):
-                    if position.open_time.date() > d or (
-                        position.close_time is not None and position.close_time.date() <= d
-                    ):
+                    if not _position_active_on_day(position, d):
                         continue
 
                     is_report_snapshot = (
@@ -393,23 +464,22 @@ def compute_capital(
                         and d == export.open_positions_as_of.date()
                         and position.close_time is None
                     )
-                    price = pdata["prices"].get(d)
+                    position_price = price
                     if is_report_snapshot and position.current_price is not None:
-                        price = position.current_price
-                    fx = pdata["fx"].get(d, 1.0) or 1.0
+                        position_price = position.current_price
                     contract_size = cfd_contract_sizes.get(t)
-                    if price is None and is_report_snapshot:
-                        price = position.current_price
+                    if position_price is None and is_report_snapshot:
+                        position_price = position.current_price
 
                     if is_report_snapshot and position.net_profit is not None:
                         value = position.net_profit
-                    elif contract_size is not None and position.open_price is not None and price is not None:
+                    elif contract_size is not None and position.open_price is not None and position_price is not None:
                         direction = 1.0 if position.direction == "BUY" else -1.0
                         value = (
                             direction
                             * position.volume
                             * contract_size
-                            * (price - position.open_price)
+                            * (position_price - position.open_price)
                             * fx
                         )
                     else:
@@ -417,8 +487,8 @@ def compute_capital(
 
                     if is_report_snapshot and position.current_value is not None:
                         notional = abs(position.current_value)
-                    elif contract_size is not None and price is not None:
-                        notional = position.volume * contract_size * price * fx
+                    elif contract_size is not None and position_price is not None:
+                        notional = position.volume * contract_size * position_price * fx
                     else:
                         notional = None
 
@@ -434,39 +504,90 @@ def compute_capital(
                         ticker=t,
                         symbol_used=pdata["symbol_used"],
                         quantity=round(position.volume * (1 if position.direction == "BUY" else -1), 8),
-                        price=None if price is None else round(price, 6),
+                        price=None if position_price is None else round(position_price, 6),
                         currency=pdata["currency"],
                         value=round(value, 2),
-                        price_missing=price is None,
+                        price_missing=position_price is None,
                         category=position.category,
-                        position_id=(
-                            position.position_id
-                            or f"{position.open_time.isoformat()}:{position_index}"
-                        ),
+                        position_id=_position_id(position, position_index),
                         notional_value=None if notional is None else round(notional, 2),
                         margin_used=None if margin is None else round(margin, 2),
                     ))
-                continue
+                    opens.append(_daily_open_position(
+                        position,
+                        position_price,
+                        fx,
+                        value,
+                        notional,
+                        margin,
+                        _position_id(position, position_index),
+                        account_currency,
+                        pdata["currency"],
+                    ))
 
-            qty = holdings[t]
-            if abs(qty) < 1e-12:
-                continue
-            pdata = price_data[t]
-            price = pdata["prices"].get(d)
-            fx = pdata["fx"].get(d, 1.0) or 1.0
+            active_standard_positions = [
+                (position_index, position)
+                for position_index, position in enumerate(positions_by_ticker.get(t, []))
+                if position.category.strip().upper() != "CFD" and _position_active_on_day(position, d)
+            ]
+            if t in cfd_positions_by_ticker:
+                qty = sum(
+                    position.volume * (1 if position.direction == "BUY" else -1)
+                    for _, position in active_standard_positions
+                )
+            else:
+                qty = holdings[t]
             value = qty * (price or 0.0) * fx
-            holdings_value += value
-            positions.append(PositionSnapshot(
-                ticker=t,
-                symbol_used=pdata["symbol_used"],
-                quantity=round(qty, 8),
-                price=None if price is None else round(price, 6),
-                currency=pdata["currency"],
-                value=round(value, 2),
-                price_missing=price is None,
-                category=_position_category(positions_by_ticker.get(t, [])),
-                notional_value=round(value, 2),
-            ))
+            if abs(qty) >= 1e-12:
+                holdings_value += value
+                positions.append(PositionSnapshot(
+                    ticker=t,
+                    symbol_used=pdata["symbol_used"],
+                    quantity=round(qty, 8),
+                    price=None if price is None else round(price, 6),
+                    currency=pdata["currency"],
+                    value=round(value, 2),
+                    price_missing=price is None,
+                    category="STD",
+                    notional_value=round(abs(value), 2),
+                ))
+            if active_standard_positions:
+                for position_index, position in active_standard_positions:
+                    position_value = (
+                        position.volume
+                        * (1 if position.direction == "BUY" else -1)
+                        * (price or 0.0)
+                        * fx
+                    )
+                    opens.append(_daily_open_position(
+                        position,
+                        price,
+                        fx,
+                        position_value,
+                        abs(position_value),
+                        None,
+                        _position_id(position, position_index),
+                        account_currency,
+                        pdata["currency"],
+                    ))
+            elif not positions_by_ticker.get(t) and abs(qty) >= 1e-12:
+                opens.append(DailyOpenPosition(
+                    ticker=t,
+                    open_time=d,
+                    close_time=None,
+                    ticker_open_value=None,
+                    ticker_close_value=price,
+                    units=abs(qty),
+                    asset_type="STD",
+                    operation="BUY",
+                    currency=pdata["currency"],
+                    valuation_currency=account_currency,
+                    fx_rate=fx,
+                    position_value=value,
+                    notional_value=abs(value),
+                    margin_used=None,
+                    position_id=f"{t}:{d.isoformat()}",
+                ))
 
         total = cash + holdings_value
         day_change = 0.0 if prev_total is None else total - prev_total
@@ -478,6 +599,8 @@ def compute_capital(
             net_contributed=net_contributed,
             day_change=day_change, day_change_pct=day_change_pct, positions=positions,
             movements=movements_by_day.get(d, []),
+            cash_movements=cash_movements_by_day.get(d, []),
+            opens=opens,
             **flows,
         ))
         prev_total = total
@@ -502,8 +625,53 @@ def compute_capital(
 # --------------------------------------------------------------------------- #
 
 
-def _position_category(positions: list[Position]) -> str:
-    return next((position.category for position in positions if position.category), "")
+def _position_active_on_day(position: Position, day: date) -> bool:
+    return position.open_time.date() <= day and (
+        position.close_time is None or position.close_time.date() > day
+    )
+
+
+def _position_id(position: Position, index: int) -> str:
+    if position.position_id:
+        return position.position_id
+    category = "CFD" if position.category.strip().upper() == "CFD" else "STD"
+    return f"{category}:{position.open_time.isoformat()}:{index}"
+
+
+def _daily_open_position(
+    position: Position,
+    close_price: float | None,
+    fx_rate: float,
+    position_value: float,
+    notional_value: float | None,
+    margin_used: float | None,
+    position_id: str,
+    valuation_currency: str,
+    currency: str,
+) -> DailyOpenPosition:
+    is_cfd = position.category.strip().upper() == "CFD"
+    operation = (
+        ("CALL" if position.direction == "BUY" else "PUT")
+        if is_cfd else "BUY"
+    )
+    return DailyOpenPosition(
+        ticker=position.ticker,
+        open_time=position.open_time,
+        close_time=position.close_time,
+        ticker_open_value=position.open_price,
+        ticker_close_value=close_price,
+        units=position.volume,
+        asset_type="CFD" if is_cfd else "STD",
+        operation=operation,
+        currency=currency,
+        valuation_currency=valuation_currency,
+        fx_rate=fx_rate,
+        position_value=position_value,
+        notional_value=None if notional_value is None else abs(notional_value),
+        margin_used=margin_used,
+        position_id=position_id,
+        raw=position.raw,
+    )
 
 
 def _infer_cfd_metrics(

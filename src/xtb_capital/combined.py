@@ -118,6 +118,8 @@ def compute_combined_capital(
     combined_contributed = {d: 0.0 for d in days}
     combined_positions = {d: [] for d in days}
     combined_movements = {d: [] for d in days}
+    combined_cash_movements = {d: [] for d in days}
+    combined_opens = {d: [] for d in days}
     combined_ops: list[CashOperation] = []
     resolved_symbols: list[dict] = []
     total_ops = 0
@@ -166,6 +168,27 @@ def compute_combined_capital(
                 for position in sd.positions
             )
             combined_movements[d].extend(replace(m, account=label) for m in sd.movements)
+            combined_cash_movements[d].extend(
+                replace(m, account=label) for m in sd.cash_movements
+            )
+            combined_opens[d].extend(
+                replace(
+                    position,
+                    position_value=round(position.position_value * fx, 2),
+                    notional_value=(
+                        None if position.notional_value is None
+                        else round(position.notional_value * fx, 2)
+                    ),
+                    margin_used=(
+                        None if position.margin_used is None
+                        else round(position.margin_used * fx, 2)
+                    ),
+                    fx_rate=round(position.fx_rate * fx, 8),
+                    valuation_currency=combined_currency,
+                    account=label,
+                )
+                for position in sd.opens
+            )
             for field in _FLOW_FIELDS:
                 combined_flows[d][field] += getattr(sd, field, 0.0) * fx
 
@@ -188,6 +211,8 @@ def compute_combined_capital(
                                         day_change=change, day_change_pct=pct,
                                         positions=combined_positions[d],
                                         movements=combined_movements[d],
+                                        cash_movements=combined_cash_movements[d],
+                                        opens=combined_opens[d],
                                         **combined_flows.get(d, {})))
         prev_total = total
 

@@ -46,6 +46,10 @@ def test_combined_days_keep_positions_and_movement_account(monkeypatch):
     assert day["net_contributed"] == 100.0
     assert day["positions"][0]["value"] == 10.0
     assert day["positions"][0]["account"] == "EUR_account.xlsx"
+    assert day["opens"][0]["positionValue"] == 10.0
+    assert day["opens"][0]["account"] == "EUR_account.xlsx"
+    assert len(day["cashMovement"]) == 1
+    assert day["cashMovement"][0]["account"] == "EUR_account.xlsx"
     position_movement = next(m for m in day["movements"] if m["kind"] == "position_open")
     assert position_movement["account"] == "EUR_account.xlsx"
     assert position_movement["amount"] is None

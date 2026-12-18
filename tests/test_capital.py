@@ -30,6 +30,17 @@ def test_daily_capital_math(fake_price_service):
     assert d2.cash == pytest.approx(949.0)
     assert d2.holdings_value == pytest.approx(50.0)
     assert d2.total == pytest.approx(999.0)
+    day_json = d2.as_dict()
+    assert day_json["day"] == "2024-01-02"
+    assert day_json["totalValue"] == pytest.approx(999.0)
+    assert len(day_json["cashMovement"]) == 2
+    assert len(day_json["opens"]) == 1
+    assert day_json["opens"][0]["type"] == "STD"
+    assert day_json["opens"][0]["operation"] == "BUY"
+    assert day_json["opens"][0]["tickerOpenValue"] == pytest.approx(5.0)
+    assert day_json["opens"][0]["tickerCloseValue"] == pytest.approx(5.0)
+    assert day_json["opens"][0]["units"] == pytest.approx(10.0)
+    assert day_json["opens"][0]["positionValue"] == pytest.approx(50.0)
     movements = d2.as_dict()["movements"]
     assert [movement["kind"] for movement in movements] == ["position_open", "commission"]
     assert movements[0]["timestamp"] == "2024-01-02T10:30:00"
@@ -173,6 +184,7 @@ def test_cfd_equity_uses_unrealized_pnl_notional_and_margin_separately():
                 open_time=datetime(2024, 1, 1, 10), open_price=100.0,
                 category="CFD", current_price=120.0, current_value=1200.0,
                 net_profit=19.0, gross_profit=20.0, margin=60.0, swap=-1.0,
+                raw={"Ticker": "GOLD", "Volume": 0.1, "Open price": 100.0},
             ),
         ],
         open_positions_as_of=as_of,
@@ -189,6 +201,40 @@ def test_cfd_equity_uses_unrealized_pnl_notional_and_margin_separately():
     assert position.notional_value == pytest.approx(1200.0)
     assert position.margin_used == pytest.approx(60.0)
     assert result.summary.open_positions[0].value == pytest.approx(19.0)
+    daily_open = days[date(2024, 1, 3)].as_dict()["opens"][0]
+    assert daily_open["type"] == "CFD"
+    assert daily_open["operation"] == "CALL"
+    assert daily_open["tickerCloseValue"] == pytest.approx(120.0)
+    assert daily_open["positionValue"] == pytest.approx(19.0)
+    assert daily_open["unrealizedProfit"] == pytest.approx(19.0)
+    assert daily_open["raw"]["Ticker"] == "GOLD"
+    assert days[date(2024, 1, 3)].as_dict()["totalValue"] == pytest.approx(119.0)
+
+
+def test_cfd_sell_uses_put_operation_in_daily_record():
+    from xtb_capital.xtb import Position, XTBExport
+
+    snapshot = datetime(2024, 1, 2, 12)
+    svc = PriceService(
+        FakeProvider({"GOLD": {date(2024, 1, 2): 100.0}}, currency="EUR"),
+        account_currency="EUR",
+    )
+    export = XTBExport(
+        open_positions=[
+            Position(
+                ticker="GOLD", direction="SELL", volume=0.1,
+                open_time=datetime(2024, 1, 1, 10), open_price=100.0,
+                category="CFD", current_price=100.0, current_value=1000.0,
+                net_profit=0.0, margin=50.0,
+            ),
+        ],
+        open_positions_as_of=snapshot,
+    )
+
+    result = compute_capital(export, svc, account_currency="EUR")
+    daily_open = result.days[-1].as_dict()["opens"][0]
+    assert daily_open["type"] == "CFD"
+    assert daily_open["operation"] == "PUT"
 
 
 def test_closed_cfd_realized_pl_is_not_counted_twice():
@@ -226,3 +272,4 @@ def test_closed_cfd_realized_pl_is_not_counted_twice():
     assert days[date(2024, 1, 3)].cash == pytest.approx(290.0)
     assert days[date(2024, 1, 3)].holdings_value == pytest.approx(0.0)
     assert days[date(2024, 1, 3)].total == pytest.approx(290.0)
+    assert days[date(2024, 1, 3)].as_dict()["opens"] == []

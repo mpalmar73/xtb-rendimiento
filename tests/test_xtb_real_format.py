@@ -75,6 +75,8 @@ def test_real_xtb_instrument_vs_ticker(tmp_path):
     assert len(exp.cash_operations) == 1
     op = exp.cash_operations[0]
     assert op.ticker == "AIR.FR", f"debería usar Ticker, no Instrument; got {op.ticker!r}"
+    assert op.raw["Ticker"] == "AIR.FR"
+    assert op.raw["Amount"] == pytest.approx(-1500.0)
     assert len(exp.closed_positions) == 1
     assert exp.closed_positions[0].ticker == "AIR.FR"
     assert exp.closed_positions[0].direction == "BUY"
@@ -88,6 +90,8 @@ def test_real_xtb_instrument_vs_ticker(tmp_path):
     assert cfd.gross_profit == pytest.approx(-35.38)
     assert cfd.margin == pytest.approx(20.73)
     assert cfd.swap == pytest.approx(-6.11)
+    assert cfd.raw["Current price"] == pytest.approx(3792.85)
+    assert cfd.raw["Net Profit"] == pytest.approx(-41.49)
 
 
 @pytest.mark.parametrize("raw,kind", [

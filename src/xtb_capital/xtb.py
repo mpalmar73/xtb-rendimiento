@@ -31,9 +31,10 @@ Para reconstruir el capital necesitamos dos cosas:
 
 from __future__ import annotations
 
+import math
 import re
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import date, datetime, time
 from pathlib import Path
 from typing import Any
 
@@ -359,7 +360,9 @@ def load_xtb(path: str | Path) -> XTBExport:
                 "(se necesitan al menos columnas de importe y fecha)."
             )
         else:
-            export.cash_operations = _parse_cash_operations(rows[header_idx + 1:], colmap)
+            export.cash_operations = _parse_cash_operations(
+                rows[header_idx + 1:], colmap, headers=rows[header_idx],
+            )
     else:
         export.warnings.append(
             "No se encontró la hoja de operaciones de efectivo "
@@ -370,7 +373,9 @@ def load_xtb(path: str | Path) -> XTBExport:
         rows = _sheet_rows(raw_sheets[closed_name])
         header_idx, colmap = _detect_header(rows, required_any=[POS_VOLUME_ALIASES, POS_OPEN_TIME_ALIASES, POS_TICKER_ALIASES])
         if header_idx is not None:
-            export.closed_positions = _parse_positions(rows[header_idx + 1:], colmap, closed=True)
+            export.closed_positions = _parse_positions(
+                rows[header_idx + 1:], colmap, closed=True, headers=rows[header_idx],
+            )
         else:
             export.warnings.append(f"Hoja '{closed_name}': no se encontró la fila de cabeceras.")
 
@@ -379,7 +384,9 @@ def load_xtb(path: str | Path) -> XTBExport:
         export.open_positions_as_of = _parse_positions_as_of(rows)
         header_idx, colmap = _detect_header(rows, required_any=[POS_VOLUME_ALIASES, POS_OPEN_TIME_ALIASES, POS_TICKER_ALIASES])
         if header_idx is not None:
-            export.open_positions = _parse_positions(rows[header_idx + 1:], colmap, closed=False)
+            export.open_positions = _parse_positions(
+                rows[header_idx + 1:], colmap, closed=False, headers=rows[header_idx],
+            )
         else:
             export.warnings.append(f"Hoja '{open_name}': no se encontró la fila de cabeceras.")
 
@@ -531,6 +538,31 @@ def _cell(row: list[Any], idx: int | None) -> Any:
     return row[idx]
 
 
+def _json_value(value: Any) -> Any:
+    if value is None or type(value).__name__ in ("NAType", "NaTType"):
+        return None
+    if hasattr(value, "item"):
+        value = value.item()
+    if isinstance(value, (datetime, date, time)):
+        return value.isoformat()
+    if isinstance(value, float) and not math.isfinite(value):
+        return None
+    if isinstance(value, (str, int, float, bool)):
+        return value
+    return str(value)
+
+
+def _raw_record(headers: list[Any], row: list[Any]) -> dict[str, Any]:
+    raw: dict[str, Any] = {}
+    for index, value in enumerate(row):
+        header = _clean_category(headers[index]) if index < len(headers) else ""
+        key = header or f"column_{index + 1}"
+        if key in raw:
+            key = f"{key}_{index + 1}"
+        raw[key] = _json_value(value)
+    return raw
+
+
 def _clean_ticker(value: Any) -> str | None:
     if value is None:
         return None
@@ -554,7 +586,12 @@ def _clean_category(value: Any) -> str:
 # --------------------------------------------------------------------------- #
 
 
-def _parse_cash_operations(rows: list[list[Any]], colmap: dict[str, int]) -> list[CashOperation]:
+def _parse_cash_operations(
+    rows: list[list[Any]],
+    colmap: dict[str, int],
+    headers: list[Any] | None = None,
+) -> list[CashOperation]:
+    headers = headers or []
     ops: list[CashOperation] = []
     for row in rows:
         if not any(c is not None and str(c).strip() for c in row):
@@ -574,7 +611,7 @@ def _parse_cash_operations(rows: list[list[Any]], colmap: dict[str, int]) -> lis
         op_id = "" if _cell(row, colmap.get("id")) is None else str(_cell(row, colmap.get("id"))).strip()
         volume = parse_number(_cell(row, colmap.get("volume")))
         price = parse_number(_cell(row, colmap.get("price")))
-        raw = {f"col{i}": v for i, v in enumerate(row)}
+        raw = _raw_record(headers, row)
         ops.append(CashOperation(
             kind=kind,
             raw_type="" if raw_type is None else str(raw_type).strip(),
@@ -600,7 +637,13 @@ def _norm_direction(value: Any) -> str:
     return "BUY"  # por defecto
 
 
-def _parse_positions(rows: list[list[Any]], colmap: dict[str, int], closed: bool) -> list[Position]:
+def _parse_positions(
+    rows: list[list[Any]],
+    colmap: dict[str, int],
+    closed: bool,
+    headers: list[Any] | None = None,
+) -> list[Position]:
+    headers = headers or []
     positions: list[Position] = []
     ticker_key = "pticker" if "pticker" in colmap else "ticker"
     categories: dict[str, str] = {}
@@ -626,7 +669,7 @@ def _parse_positions(rows: list[list[Any]], colmap: dict[str, int], closed: bool
         pos_id = "" if _cell(row, colmap.get("pid")) is None else str(_cell(row, colmap.get("pid"))).strip()
         commission = parse_number(_cell(row, colmap.get("pcommission")))
         category = _clean_category(_cell(row, colmap.get("pcategory"))) or categories.get(ticker, "")
-        raw = {f"col{i}": v for i, v in enumerate(row)}
+        raw = _raw_record(headers, row)
         positions.append(Position(
             ticker=ticker,
             direction=direction,

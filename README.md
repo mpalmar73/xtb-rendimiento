@@ -215,7 +215,10 @@ npm start                               # 3) http://localhost:4200
 `capital_TOTAL_<MONEDA>.json`, `manifest.json`. Cada `day` incluye
 `cash/holdings_value/total/day_change/day_change_pct`, `deposits/withdrawals/
 transfers/net_inflow`, `commissions/fees/dividends/interest/taxes`, `positions`
-(incluye categoría, P/L CFD, exposición nominal y margen).
+(incluye categoría, P/L CFD, exposición nominal y margen). También incluye
+`day`, `cashMovement` (movimientos originales y normalizados), `opens` (filas
+Excel activas con precio abierto/cierre, unidades, tipo y operación) y
+`totalValue` (patrimonio calculado).
 Flags: `--no-json`, `--no-html`, `--json-dir`. `web/public/data/` en `.gitignore`.
 
 **Regenerar al actualizar XTB**: vuelve a `python scripts/regenerate.py`

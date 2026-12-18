@@ -26,9 +26,35 @@ export interface DayMovement {
   comment: string;
   operation_id: string;
   account: string | null;
+  raw?: Record<string, unknown>;
+}
+
+export interface DailyOpenPosition {
+  raw: Record<string, unknown>;
+  ticker: string;
+  openDate: string;
+  closeDate: string | null;
+  tickerOpenValue: number | null;
+  tickerCloseValue: number | null;
+  units: number;
+  type: 'CFD' | 'STD';
+  operation: 'CALL' | 'PUT' | 'BUY';
+  currency: string;
+  valuationCurrency: string;
+  fxRate: number;
+  positionValue: number;
+  unrealizedProfit: number | null;
+  notionalValue: number | null;
+  marginUsed: number | null;
+  positionId: string;
+  account: string | null;
 }
 
 export interface DayCapital {
+  day?: string;
+  cashMovement?: DayMovement[];
+  opens?: DailyOpenPosition[];
+  totalValue?: number;
   date: string;
   cash: number;
   holdings_value: number;
