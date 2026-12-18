@@ -113,6 +113,7 @@ def compute_combined_capital(
     # 2) Por cuenta: serie diaria en su moneda + inflows convertidos
     combined_cash = {d: 0.0 for d in days}
     combined_hold = {d: 0.0 for d in days}
+    combined_contributed = {d: 0.0 for d in days}
     combined_positions = {d: [] for d in days}
     combined_movements = {d: [] for d in days}
     combined_ops: list[CashOperation] = []
@@ -145,6 +146,7 @@ def compute_combined_capital(
             fx = fx_series.get(d, 1.0) or 1.0
             combined_cash[d] += sd.cash * fx
             combined_hold[d] += sd.holdings_value * fx
+            combined_contributed[d] += sd.net_contributed * fx
             combined_positions[d].extend(
                 replace(position, value=round(position.value * fx, 2), account=label)
                 for position in sd.positions
@@ -168,6 +170,7 @@ def compute_combined_capital(
         change = 0.0 if prev_total is None else total - prev_total
         pct = None if prev_total is None or abs(prev_total) < 1e-9 else (total - prev_total) / prev_total
         combined_days.append(DayCapital(day=d, cash=cash, holdings_value=hold, total=total,
+                                        net_contributed=combined_contributed[d],
                                         day_change=change, day_change_pct=pct,
                                         positions=combined_positions[d],
                                         movements=combined_movements[d],

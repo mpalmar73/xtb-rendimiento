@@ -18,10 +18,15 @@ import { DayCapital } from './models';
             <line [attr.x1]="padL" [attr.y1]="g.y" [attr.x2]="padL + w" [attr.y2]="g.y" class="grid" />
             <text [attr.x]="padL - 8" [attr.y]="g.y + 4" class="axis-label" text-anchor="end">{{ g.label }}</text>
           }
-          <line [attr.x1]="padL" [attr.y1]="y(baseline())" [attr.x2]="padL + w" [attr.y2]="y(baseline())"
-                class="baseline" />
           @if (mode() === 'capital') {
+            @for (area of areaSegments(); track $index) {
+              <polygon [attr.points]="area.points" [class.area-positive]="area.positive"
+                       [class.area-negative]="!area.positive" />
+            }
             <polyline [attr.points]="cashPoints()" class="line-cash" fill="none" />
+            <polyline [attr.points]="contributedPoints()" class="line-contributed" fill="none" />
+          } @else {
+            <line [attr.x1]="padL" [attr.y1]="y(0)" [attr.x2]="padL + w" [attr.y2]="y(0)" class="baseline" />
           }
           <polyline [attr.points]="mainPoints()" [class.line-total]="mode() === 'capital'"
                     [class.line-profit]="mode() === 'profit'" fill="none" />
@@ -33,6 +38,7 @@ import { DayCapital } from './models';
                     [class.dot-total]="mode() === 'capital'" [class.dot-profit]="mode() === 'profit'" />
             @if (mode() === 'capital') {
               <circle [attr.cx]="point.x" [attr.cy]="point.cashY" r="4" class="dot-cash" />
+              <circle [attr.cx]="point.x" [attr.cy]="point.contributedY" r="4" class="dot-contributed" />
             }
           }
           @for (xl of xLabels(); track xl.x) {
@@ -45,7 +51,7 @@ import { DayCapital } from './models';
             @if (mode() === 'capital') {
               <div><span class="tooltip-key key-total"></span>Capital total <b>{{ fmtMoney(point.day.total) }}</b></div>
               <div><span class="tooltip-key key-cash"></span>Efectivo <b>{{ fmtMoney(point.day.cash) }}</b></div>
-              <div><span class="tooltip-key key-base"></span>Capital inicial <b>{{ fmtMoney(days()[0].total) }}</b></div>
+              <div><span class="tooltip-key key-contributed"></span>Capital aportado neto <b>{{ fmtMoney(point.contributed) }}</b></div>
             } @else {
               <div><span class="tooltip-key key-profit"></span>Beneficio acumulado <b>{{ fmtMoney(point.value) }}</b></div>
             }
@@ -56,7 +62,9 @@ import { DayCapital } from './models';
         <div class="legend">
           <span class="key key-total"></span> Capital total
           <span class="key key-cash"></span> Efectivo
-          <span class="key key-base"></span> Capital inicial
+          <span class="key key-contributed"></span> Capital aportado neto
+          <span class="key key-positive"></span> Total por encima
+          <span class="key key-negative"></span> Total por debajo
         </div>
       } @else {
         <div class="legend"><span class="key key-profit"></span> Beneficio acumulado</div>
@@ -71,18 +79,24 @@ import { DayCapital } from './models';
     .baseline { stroke: var(--muted, #94a3b8); stroke-width: 1; stroke-dasharray: 4 4; }
     .hover-line { stroke: var(--muted, #94a3b8); stroke-width: 1; stroke-dasharray: 3 3; pointer-events: none; }
     .axis-label { fill: var(--muted, #94a3b8); font-size: 11px; }
+    .area-positive { fill: var(--pos, #22c55e); fill-opacity: .2; }
+    .area-negative { fill: var(--neg, #ef4444); fill-opacity: .2; }
     .line-total { stroke: var(--accent, #38bdf8); stroke-width: 2; }
     .line-cash { stroke: var(--cash, #a78bfa); stroke-width: 1.5; stroke-dasharray: 3 3; }
+    .line-contributed { stroke: var(--muted, #94a3b8); stroke-width: 1.8; stroke-dasharray: 5 3; }
     .line-profit { stroke: var(--pos, #22c55e); stroke-width: 2; }
     .dot-total { fill: var(--accent, #38bdf8); }
     .dot-cash { fill: var(--cash, #a78bfa); }
+    .dot-contributed { fill: var(--muted, #94a3b8); }
     .dot-profit { fill: var(--pos, #22c55e); }
     .legend { color: var(--muted, #94a3b8); font-size: .85rem; margin-top: 8px; display: flex; gap: 18px; flex-wrap: wrap; }
     .key { display: inline-block; width: 14px; height: 3px; margin-right: 6px; vertical-align: middle; }
     .key-total { background: var(--accent, #38bdf8); }
     .key-cash { background: var(--cash, #a78bfa); }
-    .key-base { background: var(--muted, #94a3b8); }
+    .key-contributed { background: var(--muted, #94a3b8); }
     .key-profit { background: var(--pos, #22c55e); }
+    .key-positive { background: var(--pos, #22c55e); height: 8px; }
+    .key-negative { background: var(--neg, #ef4444); height: 8px; }
     .chart-tooltip {
       position: absolute; top: 12px; z-index: 1; width: min(240px, calc(100% - 16px));
       box-sizing: border-box; padding: 9px 11px; border: 1px solid var(--border, #334155);
@@ -115,6 +129,16 @@ export class CapitalChartComponent {
 
   private readonly totals = computed(() => this.days().map((d) => d.total));
   private readonly cashes = computed(() => this.days().map((d) => d.cash));
+  private readonly contributions = computed(() => {
+    const days = this.days();
+    if (days.length === 0) return [];
+    let legacyContribution = days[0].total - days[0].net_inflow;
+    return days.map((day, i) => {
+      if (day.net_contributed !== undefined) return day.net_contributed;
+      legacyContribution += day.net_inflow;
+      return legacyContribution;
+    });
+  });
   private readonly profits = computed(() => {
     const days = this.days();
     if (days.length === 0) return [];
@@ -128,7 +152,7 @@ export class CapitalChartComponent {
   private readonly bounds = computed(() => {
     const vals = this.mode() === 'profit'
       ? [...this.profits(), 0]
-      : [...this.totals(), ...this.cashes()];
+      : [...this.totals(), ...this.cashes(), ...this.contributions()];
     if (vals.length === 0) return { min: 0, max: 1 };
     let min = Math.min(...vals);
     let max = Math.max(...vals);
@@ -136,8 +160,6 @@ export class CapitalChartComponent {
     const span = max - min;
     return { min: min - span * 0.05, max: max + span * 0.05 };
   });
-
-  readonly baseline = computed(() => this.mode() === 'profit' ? 0 : this.totals()[0] ?? 0);
 
   y(v: number): number {
     const { min, max } = this.bounds();
@@ -154,6 +176,50 @@ export class CapitalChartComponent {
     return values.map((v, i) => `${this.x(i).toFixed(1)},${this.y(v).toFixed(1)}`).join(' ');
   });
   readonly cashPoints = computed(() => this.cashes().map((v, i) => `${this.x(i).toFixed(1)},${this.y(v).toFixed(1)}`).join(' '));
+  readonly contributedPoints = computed(() => this.contributions().map((v, i) => `${this.x(i).toFixed(1)},${this.y(v).toFixed(1)}`).join(' '));
+
+  readonly areaSegments = computed(() => {
+    if (this.mode() !== 'capital') return [];
+    const totals = this.totals();
+    const contributions = this.contributions();
+    const segments: { points: string; positive: boolean }[] = [];
+    const point = (x: number, y: number) => `${x.toFixed(1)},${y.toFixed(1)}`;
+
+    for (let i = 0; i < totals.length - 1; i++) {
+      const x1 = this.x(i);
+      const x2 = this.x(i + 1);
+      const totalY1 = this.y(totals[i]);
+      const totalY2 = this.y(totals[i + 1]);
+      const contributionY1 = this.y(contributions[i]);
+      const contributionY2 = this.y(contributions[i + 1]);
+      const difference1 = totals[i] - contributions[i];
+      const difference2 = totals[i + 1] - contributions[i + 1];
+
+      if (difference1 * difference2 >= 0) {
+        segments.push({
+          points: [
+            point(x1, totalY1), point(x2, totalY2),
+            point(x2, contributionY2), point(x1, contributionY1),
+          ].join(' '),
+          positive: difference1 + difference2 >= 0,
+        });
+        continue;
+      }
+
+      const ratio = difference1 / (difference1 - difference2);
+      const crossX = x1 + (x2 - x1) * ratio;
+      const crossY = totalY1 + (totalY2 - totalY1) * ratio;
+      segments.push({
+        points: [point(x1, totalY1), point(crossX, crossY), point(x1, contributionY1)].join(' '),
+        positive: difference1 >= 0,
+      });
+      segments.push({
+        points: [point(crossX, crossY), point(x2, totalY2), point(x2, contributionY2)].join(' '),
+        positive: difference2 >= 0,
+      });
+    }
+    return segments;
+  });
 
   readonly lastPoint = computed(() => {
     const values = this.mode() === 'profit' ? this.profits() : this.totals();
@@ -173,6 +239,8 @@ export class CapitalChartComponent {
       x: this.x(index),
       mainY: this.y(value),
       cashY: this.y(day.cash),
+      contributed: this.contributions()[index],
+      contributedY: this.y(this.contributions()[index]),
     };
   });
 

@@ -24,6 +24,7 @@ def test_daily_capital_math(fake_price_service):
     assert days[date(2024, 1, 1)].total == pytest.approx(1000.0)
     assert days[date(2024, 1, 1)].cash == pytest.approx(1000.0)
     assert days[date(2024, 1, 1)].holdings_value == pytest.approx(0.0)
+    assert days[date(2024, 1, 1)].net_contributed == pytest.approx(1000.0)
     # 1/2: compra 10@5 (-50) + comisión (-1); holdings 10 * close5; total ~999
     d2 = days[date(2024, 1, 2)]
     assert d2.cash == pytest.approx(949.0)
@@ -40,6 +41,7 @@ def test_daily_capital_math(fake_price_service):
     assert days[date(2024, 1, 3)].total == pytest.approx(999.0)
     assert days[date(2024, 1, 3)].as_dict()["movements"] == []
     assert days[date(2024, 1, 4)].total == pytest.approx(999.0)
+    assert days[date(2024, 1, 4)].net_contributed == pytest.approx(1000.0)
     # 1/5: venta +60 -1; holdings 0; efectivo 1008
     d5 = days[date(2024, 1, 5)]
     assert d5.cash == pytest.approx(1008.0)
@@ -56,6 +58,12 @@ def test_daily_capital_math(fake_price_service):
     assert s.absolute_change == pytest.approx(8.0)
     assert s.total_commissions == pytest.approx(-2.0)  # XTB registra comisiones con signo
     assert s.n_days == 7
+
+    filtered_res = compute_capital(
+        exp, svc, account_currency="EUR",
+        start=date(2024, 1, 3), end=date(2024, 1, 4),
+    )
+    assert [day.net_contributed for day in filtered_res.days] == pytest.approx([1000.0, 1000.0])
 
 
 def test_holdings_valued_at_day_close(fake_price_service):

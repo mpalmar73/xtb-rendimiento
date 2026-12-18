@@ -87,6 +87,7 @@ class DayCapital:
     cash: float
     holdings_value: float
     total: float
+    net_contributed: float = 0.0
     day_change: float = 0.0
     day_change_pct: float | None = None
     positions: list[PositionSnapshot] = field(default_factory=list)
@@ -108,6 +109,7 @@ class DayCapital:
             "cash": round(self.cash, 2),
             "holdings_value": round(self.holdings_value, 2),
             "total": round(self.total, 2),
+            "net_contributed": round(self.net_contributed, 2),
             "day_change": round(self.day_change, 2),
             "day_change_pct": None if self.day_change_pct is None else round(self.day_change_pct, 4),
             "deposits": round(self.deposits, 2),
@@ -282,12 +284,16 @@ def compute_capital(
 
     # --- Recorrido día a día ------------------------------------------- #
     cash = 0.0
+    net_contributed = 0.0
     # Aplicar efectivo anterior a `start`
     cash_ops_iter = list(cash_ops)
     cash_idx = 0
     n_cash = len(cash_ops_iter)
     while cash_idx < n_cash and cash_ops_iter[cash_idx].date < start:
-        cash += cash_ops_iter[cash_idx].amount
+        op = cash_ops_iter[cash_idx]
+        cash += op.amount
+        if op.kind in (OperationKind.DEPOSIT, OperationKind.WITHDRAWAL, OperationKind.TRANSFER):
+            net_contributed += op.amount
         cash_idx += 1
 
     # Aplicar posiciones anteriores a `start`
@@ -311,6 +317,8 @@ def compute_capital(
             op = cash_ops_iter[cash_idx]
             cash += op.amount
             day_ops.append(op)
+            if op.kind in (OperationKind.DEPOSIT, OperationKind.WITHDRAWAL, OperationKind.TRANSFER):
+                net_contributed += op.amount
             cash_idx += 1
         flows = _day_flows(day_ops)
         # posiciones
@@ -351,6 +359,7 @@ def compute_capital(
             day_change_pct = (total - prev_total) / prev_total
         day_results.append(DayCapital(
             day=d, cash=cash, holdings_value=holdings_value, total=total,
+            net_contributed=net_contributed,
             day_change=day_change, day_change_pct=day_change_pct, positions=positions,
             movements=movements_by_day.get(d, []),
             **flows,

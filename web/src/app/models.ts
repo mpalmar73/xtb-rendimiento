@@ -29,6 +29,7 @@ export interface DayCapital {
   cash: number;
   holdings_value: number;
   total: number;
+  net_contributed?: number;
   day_change: number;
   day_change_pct: number | null;
   deposits: number;
