@@ -313,4 +313,10 @@ export class App {
   fmtTime(iso: string): string {
     return iso.slice(11, 16) || '—';
   }
+  fmtTimestamp(iso: string | undefined): string {
+    if (!iso) return '—';
+    const timestamp = new Date(iso);
+    if (Number.isNaN(timestamp.getTime())) return iso;
+    return timestamp.toLocaleString('es-ES');
+  }
 }

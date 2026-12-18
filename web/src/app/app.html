@@ -320,7 +320,8 @@
     }
 
     <p class="muted footer">
-      Fuente: {{ d.source }} · proveedor {{ d.provider }} · generado {{ d.generated }}.
+      Última actualización: {{ fmtTimestamp(manifest()?.generated ?? d.generated) }} ·
+      Fuente: {{ d.source }} · proveedor {{ d.provider }}.
       No es asesoramiento financiero. Los valores pueden diferir ligeramente de XTB.
     </p>
   }
